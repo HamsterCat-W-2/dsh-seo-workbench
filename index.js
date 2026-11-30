@@ -26,7 +26,7 @@ import { runBingSearch } from './lib/bing.js';
 import { buildAuthUrl, exchangeCode, listSites, searchAnalytics, listSitemaps, inspectUrls } from './lib/gsc.js';
 import { fetchPage } from './lib/fetch.js';
 import { validateSchema } from './lib/schema.js';
-import { pullSemrush, pullUserChrome, activeTabUrl, buildSemrushParsePrompt, normalizeSemrushParse, mirrorUrl } from './lib/semrush.js';
+import { pullSemrush, pullUserChrome, readActiveTab, samePage, activeTabUrl, buildSemrushParsePrompt, normalizeSemrushParse, mirrorUrl } from './lib/semrush.js';
 
 export const inject = ['webServer', 'llm', 'tools'];
 
@@ -1694,9 +1694,34 @@ export function apply(ctx, config = {}) {
                 });
                 return;
               }
-              const result = channel === 'user-chrome'
-                ? await pullUserChrome(pageUrl, { waitMs })
-                : await pullSemrush(pageUrl, { kind, waitMs });
+              // 默认「只读当前前台页面」：不新建标签、不导航、不抢焦点。
+              // mode:'auto' 才允许临时开一个后台标签页（读完自动关闭）。
+              let result;
+              if (channel === 'user-chrome' && body.mode !== 'auto') {
+                result = await readActiveTab({});
+                if (result.status !== 'error' && result.href && !samePage(result.href, pageUrl)) {
+                  sendJson(res, 200, {
+                    status: 'not-active',
+                    url: result.href,
+                    href: result.href,
+                    title: result.title || '',
+                    activeUrl: result.href,
+                    expectedUrl: pageUrl,
+                    hint: '当前前台标签页不是这一页。请在浏览器里切到目标页面后再点「读取当前页面」，或点「自动打开」（会临时开一个后台标签页，读完自动关闭）。',
+                    channel: 'active-tab',
+                    navigated: false,
+                    kind,
+                    own: body.own || '',
+                    competitor: body.competitor || '',
+                    keyword: body.keyword || '',
+                  });
+                  return;
+                }
+              } else if (channel === 'user-chrome') {
+                result = await pullUserChrome(pageUrl, { waitMs });
+              } else {
+                result = await pullSemrush(pageUrl, { kind, waitMs });
+              }
               sendJson(res, 200, { ...result, kind, own: body.own || '', competitor: body.competitor || '', keyword: body.keyword || '' });
             })
             .catch(() => sendJson(res, 400, { status: 'error', error: { code: 'bad-body', message: 'invalid body' } }));

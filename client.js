@@ -134,6 +134,8 @@ window.__ModuleLoader__.load({
         schema: null,
         fix: null,
         chat: null,
+        semrush: null,
+        kwExpand: null,
       };
     }
     function currentEntryId() {
@@ -1522,13 +1524,27 @@ window.__ModuleLoader__.load({
     // Everything shown here comes from the page itself or from that model
     // pass; nothing is invented by the plugin.
     function SemrushPanel({ report, modelReady, modelSel }) {
-      const [kind, setKind] = useState('overview');
-      const [pull, setPull] = useState({ loading: false, error: null, data: null });
-      const [parse, setParse] = useState({ loading: false, error: null, data: null, text: '', parseFailed: false });
+      const svBox = (() => {
+        const box = readView().semrush;
+        return box && typeof box === 'object' ? box : {};
+      })();
+      const [kind, setKind] = useState(svBox.kind || 'overview');
+      const [pull, setPull] = useState({ loading: false, error: svBox.pullError || null, data: svBox.pull || null });
+      const [parse, setParse] = useState({ loading: false, error: svBox.parseError || null, data: svBox.parse || null, text: svBox.parseText || '', parseFailed: !!svBox.parseFailed });
       const [copied, setCopied] = useState(null);
-      const [link, setLink] = useState(() => String((lsGet(LS_SETTINGS, {}) || {}).semrushUrl || ''));
-      const [keyword, setKeyword] = useState(() => String((lsGet(LS_SETTINGS, {}) || {}).semrushKeyword || ''));
-      const [competitor, setCompetitor] = useState(() => String((lsGet(LS_SETTINGS, {}) || {}).semrushCompetitor || ''));
+      const [link, setLink] = useState(() => String(svBox.link || (lsGet(LS_SETTINGS, {}) || {}).semrushUrl || ''));
+      const [keyword, setKeyword] = useState(() => String(svBox.keyword || (lsGet(LS_SETTINGS, {}) || {}).semrushKeyword || ''));
+      const [competitor, setCompetitor] = useState(() => String(svBox.competitor || (lsGet(LS_SETTINGS, {}) || {}).semrushCompetitor || ''));
+      // 拉取结果与面板一起镜像：换页签 / 换对话 / 重新挂载都能接着看。
+      useEffect(() => {
+        writeView({ semrush: { kind, link, keyword, competitor, pull: pull.data, pullError: pull.error, parse: parse.data, parseError: parse.error, parseText: parse.text, parseFailed: parse.parseFailed } });
+      }, [kind, link, keyword, competitor, pull, parse]);
+      useEffect(() => {
+        if (!pull.data && !parse.data) return;
+        const id = currentEntryId();
+        if (!id) return;
+        histPatch(id, { semrush: { kind, pull: pull.data, parse: parse.data, parseText: parse.text, parseFailed: parse.parseFailed, link, keyword, competitor } });
+      }, [pull.data, parse.data]);
       const target = (report && (report.finalUrl || report.url)) || '';
       const saveLink = (value) => {
         const saved = lsGet(LS_SETTINGS, {}) || {};
@@ -1555,8 +1571,9 @@ window.__ModuleLoader__.load({
       const fmtVal = (value) => (value === null || value === undefined ? '—' : String(value));
 
       const MIRROR_KINDS = { keyword: '关键词', compare: '竞品', gap: '竞品' };
-      const runPull = (nextKind, channel) => {
+      const runPull = (nextKind, channel, mode) => {
         const k = nextKind || kind;
+        const pullMode = mode === 'auto' ? 'auto' : 'active';
         const useOwn = channel !== 'user-chrome';
         const mirrorKind = !useOwn && MIRROR_KINDS[k] ? k : '';
         const targetURL = useOwn ? target : String(link || '').trim();
@@ -1580,7 +1597,7 @@ window.__ModuleLoader__.load({
         setPull({ loading: true, error: null, data: null });
         setParse({ loading: false, error: null, data: null, text: '', parseFailed: false });
         const payload = { url: targetURL || target, kind: k };
-        if (!useOwn) payload.channel = 'user-chrome';
+        if (!useOwn) { payload.channel = 'user-chrome'; payload.mode = pullMode; }
         if (mirrorKind) {
           payload.own = target;
           payload.competitor = String(competitor || '').trim();
@@ -1694,7 +1711,7 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'seo-wb-semrush' },
         h('div', { className: 'seo-wb-semrush-head' },
           h('span', { className: 'seo-wb-semrush-title' }, 'Semrush 数据'),
-          h('span', { className: 'seo-wb-semrush-note' }, '从你已登录的浏览器读取页面；工具链接会变，可从地址栏复制或点「用当前标签」'),
+          h('span', { className: 'seo-wb-semrush-note' }, '从你已登录的浏览器读取数据：默认只读前台标签页（不动你的浏览器）；工具链接会变，可从地址栏复制或点「用当前标签」'),
         ),
         h('div', { className: 'seo-wb-semrush-kinds' },
           h('button', { type: 'button', className: 'seo-wb-btn seo-wb-btn-ghost' + (kind === 'overview' ? ' seo-wb-semrush-kind-active' : ''), onClick: () => setKind('overview'), disabled: pull.loading }, '域名概览'),
@@ -1732,14 +1749,21 @@ window.__ModuleLoader__.load({
             onChange: (e) => setCompetitor(e.target.value),
             onBlur: () => saveField('semrushCompetitor', String(competitor || '').trim()),
           }),
-          h('button', { type: 'button', className: 'seo-wb-btn seo-wb-btn-ghost', onClick: useActiveTab, disabled: pull.loading }, '用当前标签'),
-          h('button', { type: 'button', className: 'seo-wb-btn seo-wb-btn-primary', onClick: () => runPull(kind, 'user-chrome'), disabled: pull.loading }, pull.loading ? '拉取中…' : (p ? '重新拉取' : '从我的浏览器拉取')),
+          h('button', { type: 'button', className: 'seo-wb-btn seo-wb-btn-ghost', onClick: useActiveTab, disabled: pull.loading, title: '只读取前台标签页的地址，不切换、不导航' }, '用当前标签'),
+          h('button', { type: 'button', className: 'seo-wb-btn seo-wb-btn-ghost', onClick: () => runPull(kind, 'user-chrome', 'auto'), disabled: pull.loading, title: '临时开一个后台标签页读取目标页，读完自动关闭' }, '自动打开'),
+          h('button', { type: 'button', className: 'seo-wb-btn seo-wb-btn-primary', onClick: () => runPull(kind, 'user-chrome', 'active'), disabled: pull.loading }, pull.loading ? '读取中…' : (p ? '重新读取' : '读取当前页面')),
         ),
-        pull.loading ? h(Spinner, { label: '打开本地 Semrush 窗口并读取页面…' }) : null,
+        h('div', { className: 'seo-wb-semrush-note' }, '默认只读你当前前台标签页，不切换、不打开页面；目标页没在前台时用「自动打开」'),
+        pull.loading ? h(Spinner, { label: '读取浏览器当前页面…' }) : null,
         pull.error ? h('div', { className: 'seo-wb-error', role: 'alert' }, pull.error) : null,
+        p && p.status === 'not-active'
+          ? h('div', { className: 'seo-wb-semrush-hint' },
+              (p.hint || '当前前台标签页不是这一页。') + ' 期望页面：' + String(p.expectedUrl || '') + '；当前：' + String(p.activeUrl || p.url || ''),
+            )
+          : null,
         p && p.status === 'login-required'
           ? h('div', { className: 'seo-wb-semrush-hint' },
-              '需要登录 / 登录已过期：在浏览器里从【个人中心】重新打开工具，把新链接粘到上面（或点「用当前标签」），再点「从我的浏览器拉取」。',
+              '需要登录 / 登录已过期：在浏览器里从【个人中心】重新打开工具，把新链接粘到上面（或点「用当前标签」），再点「读取当前页面 / 自动打开」。',
             )
           : null,
         p && p.status === 'ok'
@@ -1758,7 +1782,7 @@ window.__ModuleLoader__.load({
                         h('div', { className: 'seo-wb-se-table' },
                           rows.slice(0, 12).map((row, rowIndex) =>
                             h('div', { className: 'seo-wb-se-row', key: 'r' + rowIndex },
-                              row.map((cell, cellIndex) => h('span', { key: 'c' + cellIndex }, cell)),
+                              (Array.isArray(row) ? row : String(row).split(' | ')).map((cell, cellIndex) => h('span', { key: 'c' + cellIndex }, String(cell))),
                             ),
                           ),
                         ),
@@ -1867,8 +1891,19 @@ window.__ModuleLoader__.load({
         return s ? `${s.clicks} 点 / ${s.impressions} 展 / 排名 ${s.position}` : null;
       };
       const INTENT_LABELS = { informational: '信息型', commercial: '商业调研', transactional: '交易型', navigational: '导航型' };
-      const [seedText, setSeedText] = useState('');
-      const [expand, setExpand] = useState({ loading: false, error: null, data: null, done: false });
+      const svKw = (() => {
+        const box = readView().kwExpand;
+        return box && typeof box === 'object' ? box : {};
+      })();
+      const [seedText, setSeedText] = useState(svKw.seeds || '');
+      const [expand, setExpand] = useState({ loading: false, error: svKw.error || null, data: svKw.data || null, done: !!svKw.done });
+      useEffect(() => {
+        writeView({ kwExpand: { seeds: seedText, data: expand.data, done: expand.done, error: expand.error } });
+        if (expand.done) {
+          const id = currentEntryId();
+          if (id) histPatch(id, { kwExpand: { seeds: seedText, data: expand.data, done: true } });
+        }
+      }, [seedText, expand]);
       const [copiedKey, setCopiedKey] = useState(null);
       const flash = (key) => {
         setCopiedKey(key);
@@ -3139,6 +3174,8 @@ window.__ModuleLoader__.load({
         setOpenGroup(null);
         setBusy(null);
         setHistory(histUpsert(histEntry(data)));
+        // 新的一次分析：Semrush 拉取与关键词扩展结果属于上一份报告，清掉。
+        writeView({ semrush: null, kwExpand: null });
       }
       function applyDeepResult(data) {
         setBusy(null);
@@ -3704,6 +3741,7 @@ window.__ModuleLoader__.load({
         setOpenIssue(null);
         setOpenGroup(null);
         setError(null);
+        writeView({ semrush: null, kwExpand: null });
       }
       function exportMd() {
         if (!report) return;
