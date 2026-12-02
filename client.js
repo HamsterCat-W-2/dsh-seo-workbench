@@ -1719,7 +1719,6 @@ window.__ModuleLoader__.load({
           h('button', { type: 'button', className: 'seo-wb-btn seo-wb-btn-ghost' + (kind === 'keyword' ? ' seo-wb-semrush-kind-active' : ''), onClick: () => setKind('keyword'), disabled: pull.loading }, '关键词概览'),
           h('button', { type: 'button', className: 'seo-wb-btn seo-wb-btn-ghost' + (kind === 'compare' ? ' seo-wb-semrush-kind-active' : ''), onClick: () => setKind('compare'), disabled: pull.loading }, '竞品对比'),
           h('button', { type: 'button', className: 'seo-wb-btn seo-wb-btn-ghost' + (kind === 'gap' ? ' seo-wb-semrush-kind-active' : ''), onClick: () => setKind('gap'), disabled: pull.loading }, '关键词差异'),
-          h('button', { type: 'button', className: 'seo-wb-btn seo-wb-btn-ghost', onClick: () => runPull(kind, 'debug-window'), disabled: pull.loading || !target }, '独立窗口拉取'),
           h('span', { className: 'seo-wb-semrush-target' }, target ? '分析目标：' + target : '先完成一次分析'),
         ),
         h('div', { className: 'seo-wb-semrush-linkrow' },
