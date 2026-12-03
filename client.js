@@ -2482,7 +2482,16 @@ window.__ModuleLoader__.load({
                 'div',
                 { className: 'seo-wb-search-auth' },
                 gscAuthorized
-                  ? h('div', { className: 'seo-wb-search-auth-ok' }, '✓ 已授权 Google Search Console（令牌保存在本地）')
+                  ? h(
+                      'div',
+                      { className: 'seo-wb-search-auth-ok' },
+                      '✓ 已授权 Google Search Console（令牌保存在本地）',
+                      h(
+                        'button',
+                        { type: 'button', className: 'seo-wb-btn seo-wb-btn-mini seo-wb-search-reauth', onClick: onAuth },
+                        '重新授权',
+                      ),
+                    )
                   : h(
                       'div',
                       { className: 'seo-wb-search-auth-cta' },
