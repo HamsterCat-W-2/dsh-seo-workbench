@@ -135,10 +135,14 @@ measured by a lab run; the card shows `—` locally. Chrome is launched with `--
 
 | Group (weight) | Checks |
 |---|---|
-| 可抓取与索引 (0.35) | HTTP status & redirects, robots.txt, sitemap discovery, canonical, meta robots |
-| 技术基础 (0.25) | HTTPS, mixed content, viewport, html lang, hreflang, page weight, link counts |
-| On-Page (0.30) | title length, meta description length, H1 structure, heading hierarchy, image alt, lazy loading, JSON-LD schema |
-| 内容质量 (0.10) | content thickness, duplicate title/description |
+| 可抓取与索引 (0.35) | HTTP status & redirects, robots.txt (whole-site block, sitemap line, blocked asset paths), sitemap discovery (absolute URLs, 50k limit, lastmod), canonical (existence, self-reference, protocol, www, trailing slash, cross-domain), meta robots (incl. X-Robots-Tag) |
+| 技术基础 (0.25) | HTTPS, HTTP→HTTPS redirect, HSTS header, mixed content, viewport (initial-scale), html lang (BCP-47 validity), hreflang (codes, self-reference, x-default, mixed HTML/Link header, canonical-in-set), page weight, URL structure, cache-control, link counts |
+| On-Page (0.30) | title length (display width: 50–60 ≈ 25–30 CJK chars), meta description length (display width), H1 structure, heading hierarchy (level skips), image alt (missing or unhelpful), image format (WebP/AVIF), responsive images (srcset), lazy loading, JSON-LD schema (invalid blocks, Microdata fallback) |
+| 内容质量 (0.10) | content thickness (word equivalent: CJK counts 2:1), duplicate title/description, E-E-A-T signals (author/date/contact/privacy) |
+
+Site mode adds cross-page checks: sitemap quality (broken URLs, noindex URLs), duplicate
+title/description (hreflang alternates excluded), thin pages, orphan pages, dead links,
+redirect chains, language distribution.
 
 ## Development steps
 

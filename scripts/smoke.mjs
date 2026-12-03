@@ -38,8 +38,8 @@ const GOOD_PAGE = (port) => `<!doctype html>
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <title>${'标'.repeat(55)}</title>
-  <meta name="description" content="${'述'.repeat(155)}">
+  <title>${'标'.repeat(28)}</title>
+  <meta name="description" content="${'述'.repeat(78)}">
   <link rel="canonical" href="http://127.0.0.1:${port}/good">
   <link rel="alternate" hreflang="en" href="http://127.0.0.1:${port}/good?lang=en">
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebSite","name":"Good","url":"http://127.0.0.1:${port}/good"}</script>
@@ -48,7 +48,7 @@ const GOOD_PAGE = (port) => `<!doctype html>
   <h1>主标题</h1>
   <h2>二级一</h2><h2>二级二</h2>
   <a href="/good">内链</a>
-  <p>${'文'.repeat(340)}</p>
+  <p>${'文'.repeat(700)}</p>
 </body>
 </html>`;
 
@@ -59,7 +59,7 @@ const NOINDEX_PAGE = `<!doctype html>
   <title>禁索引测试页面标题用于验证检查器对 noindex 的识别是否准确可靠</title>
   <meta name="robots" content="noindex, nofollow">
 </head>
-<body><h1>标题</h1><p>${'文'.repeat(340)}</p></body>
+<body><h1>标题</h1><p>${'文'.repeat(700)}</p></body>
 </html>`;
 
 // ---- site fixture: home links to dup-a/dup-b (same title+desc), thin,
