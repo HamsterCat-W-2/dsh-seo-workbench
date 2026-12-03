@@ -2163,7 +2163,8 @@ window.__ModuleLoader__.load({
       if (code === 'invalid-grant') return '授权码已失效或客户端配置不匹配，请重新获取授权链接。';
       if (code === 'invalid-client') return 'Client ID / Secret 不正确，或 Google Cloud 里没启用 Search Console API。';
       if (code === 'no-property') return (err && err.message) || '该网址不在你的 Search Console 已验证站点里';
-      if (code === 'unauthorized') return 'Google 授权已过期或无权限，请重新授权。';
+      if (code === 'unauthorized') return 'Google 授权已过期或无权限，已清掉本地旧令牌：点「① 获取授权链接」重新授权一次即可。';
+      if (code === 'reauth-required') return (err && err.message) || 'Google 授权已失效（Token has been expired or revoked）：旧令牌已清掉，点「① 获取授权链接」重新授权一次即可。';
       if (code === 'api-failed') return (err && err.message) || '查询 API 失败';
       return (err && err.message) || '查询失败';
     }
@@ -2433,7 +2434,7 @@ window.__ModuleLoader__.load({
       );
     }
 
-    function SearchPanel({ provider, url, onProvider, onUrl, loading, result, prev, error, code, onCode, status, gscAuthorized, onAuth, onExchange, onSearch }) {
+    function SearchPanel({ provider, url, onProvider, onUrl, loading, result, prev, error, code, onCode, status, gscAuthorized, onAuth, onExchange, onSearch, needReauth, onReauth }) {
       return h(
         'div',
         { className: 'seo-wb-panel seo-wb-search-panel' },
@@ -2501,7 +2502,20 @@ window.__ModuleLoader__.load({
               )
             : null,
           status ? h('div', { className: 'seo-wb-search-auth-ok' }, status) : null,
-          error ? h('div', { className: 'seo-wb-error', role: 'alert' }, error) : null,
+          error
+            ? h(
+                'div',
+                { className: 'seo-wb-error', role: 'alert' },
+                error,
+                needReauth
+                  ? h(
+                      'button',
+                      { type: 'button', className: 'seo-wb-btn seo-wb-btn-primary seo-wb-search-reauth', onClick: onReauth, disabled: !!loading },
+                      '重新授权（打开 Google 授权页，授权完自动收码）',
+                    )
+                  : null,
+              )
+            : null,
           loading ? h(Spinner, { label: provider === 'gsc' ? '查询 Search Console…' : '查询必应 Webmaster…' }) : null,
           result ? h(SearchResult, { provider, result, prev }) : null,
         ),
@@ -3423,7 +3437,7 @@ window.__ModuleLoader__.load({
               if (t && t.status === 'ok' && t.token && t.token.refreshToken) {
                 setGscToken(t.token);
                 lsSet(LS_GSC, t.token);
-                setSearch((s) => ({ ...s, status: '✓ 授权成功，令牌已保存到本地', error: null }));
+                setSearch((s) => ({ ...s, status: '✓ 授权成功，令牌已保存到本地', error: null, needReauth: false }));
                 return;
               }
             } catch {
@@ -3459,6 +3473,17 @@ window.__ModuleLoader__.load({
         }
       }
 
+      // Google 拒绝旧令牌时清掉本地缓存，让「获取授权链接」按钮重新出现，而不是反复报同一个错。
+      function dropGscTokenIfAuthError(data) {
+        const code = data && data.status !== 'ok' && data.error && data.error.code;
+        if (code === 'reauth-required' || code === 'unauthorized' || code === 'invalid-grant') {
+          setGscToken({});
+          lsSet(LS_GSC, {});
+          return true;
+        }
+        return false;
+      }
+
       async function runSearchData() {
         const raw = String(searchUrl || input || '').trim();
         const { url, error: urlError } = normalizeUrl(raw);
@@ -3475,7 +3500,7 @@ window.__ModuleLoader__.load({
             return;
           }
           const prevSnap = search.result && search.result.status === 'ok' ? search.result : null;
-          setSearch((s) => ({ ...s, loading: true, result: null, error: null }));
+          setSearch((s) => ({ ...s, loading: true, result: null, error: null, needReauth: false }));
           try {
             const data = await postJson('/seo-workbench/api/gsc/search', {
               url,
@@ -3492,7 +3517,8 @@ window.__ModuleLoader__.load({
               lsSet(LS_GSC, next);
             }
             if (data.status !== 'ok') {
-              setSearch((s) => ({ ...s, loading: false, result: null, error: mapSearchError(data.error) }));
+              const needsAuth = dropGscTokenIfAuthError(data);
+              setSearch((s) => ({ ...s, loading: false, result: null, needReauth: needsAuth, error: mapSearchError(data.error) }));
             } else {
               setSearch((s) => ({ ...s, loading: false, result: data, prev: prevSnap }));
               const entryId = reportEntryId(report);
@@ -3555,7 +3581,8 @@ window.__ModuleLoader__.load({
           }
           const firstErr = [sm, ins].find((r) => r.status !== 'ok');
           if (firstErr) {
-            setIndexStatus({ loading: false, error: mapSearchError(firstErr.error), data: null });
+            dropGscTokenIfAuthError(firstErr);
+            setIndexStatus({ loading: false, error: mapSearchError(firstErr.error) + '（重新授权后点「刷新索引状态」）', data: null });
             return;
           }
           const data = { siteUrl: sm.siteUrl || ins.siteUrl, sitemaps: sm.sitemaps || [], results: ins.results || [] };
@@ -4014,7 +4041,7 @@ window.__ModuleLoader__.load({
                         ? h(SearchPanel, {
                             provider: search.provider,
                             url: searchUrl,
-                            onProvider: (p) => setSearch((s) => ({ ...s, provider: p, result: null, prev: null, error: null })),
+                            onProvider: (p) => setSearch((s) => ({ ...s, provider: p, result: null, prev: null, error: null, needReauth: false })),
                             onUrl: setSearchUrl,
                             loading: search.loading,
                             result: search.result,
@@ -4027,6 +4054,8 @@ window.__ModuleLoader__.load({
                             onAuth: requestGscAuth,
                             onExchange: finishGscAuth,
                             onSearch: runSearchData,
+                            needReauth: !!search.needReauth,
+                            onReauth: requestGscAuth,
                           })
                         : tab === 'index'
                           ? h(IndexStatusPanel, { status: indexStatus, onRun: runIndexStatus })
@@ -4602,6 +4631,12 @@ window.__ModuleLoader__.load({
       .seo-wb-semrush-kw-table .seo-wb-se-row { grid-template-columns: minmax(140px, 1fr) 70px 90px 90px 70px; }
       .seo-wb-semrush-comp-table .seo-wb-se-row { grid-template-columns: minmax(140px, 1fr) 90px 80px 100px 100px; }
       .seo-wb-semrush-notes { margin: 0; padding-left: 18px; font-size: 12.5px; line-height: 1.65; color: var(--dsw-alias-label-secondary); }
+
+    .seo-wb-search-reauth {
+      margin-top: 8px;
+      font-size: 12px;
+      white-space: normal;
+    }
 
 `;
 
