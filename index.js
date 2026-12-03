@@ -41,18 +41,23 @@ export const inject = ['webServer', 'llm', 'tools'];
 
 const API = '/seo-workbench/api/';
 
-function readBody(req) {
+function readBody(req, limit = 128 * 1024) {
   return new Promise((resolve, reject) => {
     let data = '';
+    let overflowed = false;
     req.setEncoding && req.setEncoding('utf8');
     req.on('data', (chunk) => {
+      if (overflowed) return; // keep draining so the response can still be delivered
       data += chunk;
-      if (data.length > 128 * 1024) {
-        reject(new Error('payload too large'));
-        req.destroy();
+      if (data.length > limit) {
+        overflowed = true;
+        data = '';
       }
     });
-    req.on('end', () => resolve(data));
+    req.on('end', () => {
+      if (overflowed) reject(new Error('payload too large'));
+      else resolve(data);
+    });
     req.on('error', reject);
   });
 }
@@ -98,7 +103,13 @@ function createUrlHandler(run) {
           sendJson(res, 500, { error: 'internal', message: String((err && err.message) || err) });
         }
       })
-      .catch(() => sendJson(res, 400, { error: 'bad-body' }));
+      .catch((err) => {
+        if (err && /payload too large/i.test(String(err.message || err))) {
+          sendJson(res, 413, { error: 'payload-too-large', message: '请求体过大，请减少后的数据重试' });
+          return;
+        }
+        sendJson(res, 400, { error: 'bad-body' });
+      });
   };
 }
 
@@ -1935,7 +1946,7 @@ export function apply(ctx, config = {}) {
             sendJson(res, 405, { error: 'method-not-allowed' });
             return;
           }
-          readBody(req)
+          readBody(req, 512 * 1024)
             .then((raw) => {
               let body;
               try {
@@ -2013,7 +2024,16 @@ export function apply(ctx, config = {}) {
                 if (!closed) res.end();
               })();
             })
-            .catch(() => sendJson(res, 500, { status: 'error', error: { code: 'internal', message: 'internal' } }));
+            .catch((err) => {
+              if (err && /payload too large/i.test(String(err.message || err))) {
+                sendJson(res, 413, {
+                  status: 'error',
+                  error: { code: 'payload-too-large', message: '对话上下文过大，请返回列表或缩小分析范围后重试' },
+                });
+                return;
+              }
+              sendJson(res, 500, { status: 'error', error: { code: 'internal', message: 'internal' } });
+            });
         },
       }),
     'seo-workbench: chat route',

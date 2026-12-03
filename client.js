@@ -3632,14 +3632,31 @@ window.__ModuleLoader__.load({
         const reportValue = report || null;
         const keywordsOk = keywords && keywords.data && keywords.data.status === 'ok' ? keywords.data : null;
         const searchOk = search && search.result && search.result.status === 'ok' ? { provider: search.provider, result: search.result } : null;
+        const pages = Array.isArray(reportValue.pages) ? reportValue.pages : [];
         return {
           report: reportValue
             ? {
                 mode: reportValue.mode || 'page',
                 score: reportValue.score || null,
                 groups: Array.isArray(reportValue.groups) ? reportValue.groups : [],
-                issues: Array.isArray(reportValue.issues) ? reportValue.issues : [],
-                pages: Array.isArray(reportValue.pages) ? reportValue.pages : [],
+                issues: (Array.isArray(reportValue.issues) ? reportValue.issues : []).slice(0, 12),
+                pages: pages.slice(0, 40).map((p) => ({
+                  url: p.url,
+                  depth: p.depth,
+                  httpStatus: p.httpStatus,
+                  words: p.words,
+                  error: p.error || null,
+                  thin: !!p.thin,
+                  missingTitle: !!p.missingTitle,
+                  missingDesc: !!p.missingDesc,
+                  missingH1: !!p.missingH1,
+                  missingCanonical: !!p.missingCanonical,
+                  dupTitle: !!p.dupTitle,
+                  dupDesc: !!p.dupDesc,
+                  orphan: !!p.orphan,
+                  noindex: !!p.noindex,
+                  failed: !!p.failed,
+                })),
               }
             : null,
           deep: deep && deep.status === 'ok' ? deep : null,
@@ -3730,7 +3747,7 @@ window.__ModuleLoader__.load({
           setChat((c) => {
             const messages = c.messages.slice();
             if (messages.length && messages[messages.length - 1].role === 'assistant' && !messages[messages.length - 1].content) messages.pop();
-            return { ...c, messages, loading: false, error: /fetch|network|load failed/i.test(message) ? '无法连接对话服务（插件宿主未加载或已崩溃，请重启 DSH 后重试）' : message };
+            return { ...c, messages, loading: false, error: /fetch|network|load failed/i.test(message) ? '无法连接对话服务（可能是请求过大或插件宿主未加载，请刷新页面后重试）' : message };
           });
         }
       }
