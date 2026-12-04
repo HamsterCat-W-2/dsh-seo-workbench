@@ -42,8 +42,11 @@ A DeepSeek Harness plugin that runs technical SEO audits of websites from a dedi
    content, from GSC/Bing when search data was fetched first). Multilingual sites get one
    ranked list **per language** (chips 全部 / 中文 / English / 其他, defaulting to the dominant
    language) so Chinese n-gram counts and English word counts are never mixed in one table;
-   density is computed against each language's own token pool. No external search-volume API
-   is used — volume numbers are never fabricated.
+   density is computed against each language's own token pool. Navigation/header/footer/
+   aside blocks, anchor text and select/option labels are excluded from the frequency pass
+   (language switchers and menus repeat on every page), and language names (中文 / English /
+   日本語 / …) are stopwords — they must not show up as keywords. No external search-volume
+   API is used — volume numbers are never fabricated.
 8. **分析历史** keeps the last 20 audits (localStorage); click a row to restore its report,
    delete a single row, or clear all. 深度检测 / AI 建议 / 字段数据（CrUX）/ 搜索数据
    (GSC/Bing) results are saved into the same entry — badges `深度` / `AI` / `字段` / `搜索`
