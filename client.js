@@ -532,6 +532,11 @@ window.__ModuleLoader__.load({
         L.push('## 关键词分析（站内词频）');
         L.push('');
         L.push(`> 抓取 ${keywordsOk.stats.pages} 页 · 提取 ${keywordsOk.keywords.length} 个关键词 · 真实词频数据，非外部搜索量`);
+        if (keywordsOk.multiLang && keywordsOk.langCounts) {
+          L.push(
+            `> 多语言站点：中文 ${keywordsOk.langCounts.zh} 个 / English ${keywordsOk.langCounts.en} 个 / 其他 ${keywordsOk.langCounts.other} 个关键词（表中语言列区分，密度按各自语言计算）`,
+          );
+        }
         L.push('');
         L.push('| 关键词 | 语言 | 频次 | 密度 | 覆盖页 | 标题 | H1 | 搜索点击 | 搜索展示 | 排名 |');
         L.push('| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |');
@@ -1885,6 +1890,17 @@ window.__ModuleLoader__.load({
       const rows = (data && data.keywords) || [];
       const clusters = (data && data.clusters) || [];
       const unmatched = (data && data.unmatchedQueries) || [];
+      const langCounts = (data && data.langCounts) || null;
+      const langGroups = (data && data.langGroups) || null;
+      const multiLang = !!(data && data.multiLang);
+      const [langFilter, setLangFilter] = useState(null);
+      useEffect(() => {
+        setLangFilter(null);
+      }, [data]);
+      const effectiveLang = langFilter || (data && data.dominantLang) || 'all';
+      const kwRows = !langGroups || effectiveLang === 'all' ? rows : langGroups[effectiveLang] || [];
+      const kwSet = new Set(kwRows.map((k) => k.keyword));
+      const shownClusters = effectiveLang === 'all' ? clusters : clusters.filter((c) => kwSet.has(c.keyword));
       const se = (k) => {
         const s = k.search;
         return s ? `${s.clicks} 点 / ${s.impressions} 展 / 排名 ${s.position}` : null;
@@ -2041,11 +2057,65 @@ window.__ModuleLoader__.load({
                     (data.notes || []).map((n, idx) => h('div', { key: idx, className: 'seo-wb-note' }, `· ${n}`)),
                   )
                 : null,
-              rows.length
+              multiLang && langCounts
+                ? h(
+                    'div',
+                    { className: 'seo-wb-kw-lang' },
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: `seo-wb-kw-lang-btn${effectiveLang === 'all' ? ' seo-wb-kw-lang-active' : ''}`,
+                        onClick: () => setLangFilter('all'),
+                      },
+                      `全部 ${langCounts.zh + langCounts.en + langCounts.other}`,
+                    ),
+                    langCounts.zh
+                      ? h(
+                          'button',
+                          {
+                            type: 'button',
+                            className: `seo-wb-kw-lang-btn${effectiveLang === 'zh' ? ' seo-wb-kw-lang-active' : ''}`,
+                            onClick: () => setLangFilter('zh'),
+                          },
+                          `中文 ${langCounts.zh}`,
+                        )
+                      : null,
+                    langCounts.en
+                      ? h(
+                          'button',
+                          {
+                            type: 'button',
+                            className: `seo-wb-kw-lang-btn${effectiveLang === 'en' ? ' seo-wb-kw-lang-active' : ''}`,
+                            onClick: () => setLangFilter('en'),
+                          },
+                          `English ${langCounts.en}`,
+                        )
+                      : null,
+                    langCounts.other
+                      ? h(
+                          'button',
+                          {
+                            type: 'button',
+                            className: `seo-wb-kw-lang-btn${effectiveLang === 'other' ? ' seo-wb-kw-lang-active' : ''}`,
+                            onClick: () => setLangFilter('other'),
+                          },
+                          `其他 ${langCounts.other}`,
+                        )
+                      : null,
+                  )
+                : null,
+              kwRows.length
                 ? h(
                     'div',
                     { className: 'seo-wb-kw-block' },
-                    h('div', { className: 'seo-wb-pages-head' }, 'Top 关键词'),
+                    h(
+                      'div',
+                      { className: 'seo-wb-pages-head' },
+                      multiLang
+                        ? `Top 关键词${effectiveLang === 'zh' ? '（中文）' : effectiveLang === 'en' ? '（English）' : effectiveLang === 'other' ? '（其他语言）' : '（全部语言）'}`
+                        : 'Top 关键词',
+                    ),
                     h(
                       'div',
                       { className: 'seo-wb-kw-table' },
@@ -2060,11 +2130,11 @@ window.__ModuleLoader__.load({
                         h('span', null, 'H1'),
                         h('span', null, '搜索数据'),
                       ),
-                      rows.slice(0, 30).map((k) =>
+                      kwRows.slice(0, 30).map((k) =>
                         h(
                           'div',
                           { key: k.keyword, className: 'seo-wb-kw-row' },
-                          h('span', { className: 'seo-wb-kw-word' }, `${k.keyword}${k.lang === 'en' ? ' (en)' : ''}`),
+                          h('span', { className: 'seo-wb-kw-word' }, k.keyword),
                           h('span', null, String(k.count)),
                           h('span', null, `${k.density}%`),
                           h('span', null, String(k.pages)),
@@ -2076,12 +2146,15 @@ window.__ModuleLoader__.load({
                     ),
                   )
                 : null,
-              clusters.length
+              data && !kwRows.length
+                ? h('div', { className: 'seo-wb-empty' }, '该语言下没有频次足够的关键词（换个语言分组看看）')
+                : null,
+              shownClusters.length
                 ? h(
                     'div',
                     { className: 'seo-wb-kw-block' },
                     h('div', { className: 'seo-wb-pages-head' }, '关键词自相残杀（多页抢同一词）'),
-                    clusters.map((c) =>
+                    shownClusters.map((c) =>
                       h(
                         'div',
                         { key: c.keyword, className: 'seo-wb-kw-cluster' },
@@ -4440,6 +4513,22 @@ window.__ModuleLoader__.load({
 .seo-wb-kw-stats { display: flex; flex-wrap: wrap; gap: 8px; }
 .seo-wb-kw-stat { font-size: 12px; color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-bg-layer-1); border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; padding: 6px 10px; }
 .seo-wb-kw-block { display: flex; flex-direction: column; gap: 8px; }
+.seo-wb-kw-lang { display: flex; gap: 8px; flex-wrap: wrap; margin: 4px 0 10px; }
+.seo-wb-kw-lang-btn {
+  border: 1px solid var(--dsw-alias-border-l1);
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-secondary);
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.seo-wb-kw-lang-btn:hover { color: var(--dsw-alias-label-primary); border-color: var(--dsw-alias-brand-primary); }
+.seo-wb-kw-lang-active {
+  color: var(--dsw-alias-brand-primary);
+  border-color: var(--dsw-alias-brand-primary);
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary) 10%, transparent);
+}
 .seo-wb-kw-table { display: flex; flex-direction: column; border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; overflow: hidden; }
 .seo-wb-kw-row { display: grid; grid-template-columns: minmax(140px, 2fr) 48px 64px 56px 48px 44px minmax(120px, 1.4fr); gap: 8px; padding: 7px 10px; font-size: 12.5px; border-bottom: 1px solid var(--dsw-alias-border-l1); align-items: center; }
 .seo-wb-kw-row:last-child { border-bottom: none; }

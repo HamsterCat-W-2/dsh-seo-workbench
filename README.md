@@ -39,7 +39,10 @@ A DeepSeek Harness plugin that runs technical SEO audits of websites from a dedi
    tab set adds a **关键词** tab: click 分析关键词 to crawl the site and compute REAL in-site
    keyword data (频次 / 密度 / 覆盖页数 / 标题·H1·描述命中) plus **自相残杀** (multiple pages
    fighting the same keyword) and **内容缺口** (queries with impressions but no covering
-   content, from GSC/Bing when search data was fetched first). No external search-volume API
+   content, from GSC/Bing when search data was fetched first). Multilingual sites get one
+   ranked list **per language** (chips 全部 / 中文 / English / 其他, defaulting to the dominant
+   language) so Chinese n-gram counts and English word counts are never mixed in one table;
+   density is computed against each language's own token pool. No external search-volume API
    is used — volume numbers are never fabricated.
 8. **分析历史** keeps the last 20 audits (localStorage); click a row to restore its report,
    delete a single row, or clear all. 深度检测 / AI 建议 / 字段数据（CrUX）/ 搜索数据
