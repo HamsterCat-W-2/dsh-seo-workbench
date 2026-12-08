@@ -11,7 +11,7 @@
 import http from 'node:http';
 import { runAudit } from '../lib/engine.js';
 import { hasMixedContent, parseRobots } from '../lib/parse.js';
-import { crawlSite } from '../lib/crawl.js';
+import { crawlSite, robotsAllowsPath } from '../lib/crawl.js';
 import { buildSiteReport } from '../lib/site.js';
 import { runCrux } from '../lib/crux.js';
 import { runBingSearch } from '../lib/bing.js';
@@ -283,6 +283,22 @@ try {
   assert(hasMixedContent('<img src="http://x/a.png">') === true, 'img src=http 是混合内容');
   assert(hasMixedContent('<script src="http://x/a.js"></script>') === true, 'script src=http 是混合内容');
   assert(hasMixedContent('<link rel="stylesheet" href="http://x/a.css">') === true, 'stylesheet href=http 是混合内容');
+
+  // ---- robots.txt prefix / '$' anchor / query matching (RFC 9309).
+  const robotsRules = [
+    'User-agent: *',
+    'Disallow: /console$',
+    'Disallow: /console?',
+    'Disallow: /console/',
+    'Allow: /console/public/',
+  ].join('\n');
+  assert(robotsAllowsPath('/console', robotsRules) === false, 'Disallow: /console$ 应禁止 /console');
+  assert(robotsAllowsPath('/console?tab=1', robotsRules) === false, 'Disallow: /console? 应禁止带查询串的 /console');
+  assert(robotsAllowsPath('/console/users', robotsRules) === false, 'Disallow: /console/ 应禁止 /console/ 下面的子路径');
+  assert(robotsAllowsPath('/console/users/42?id=1', robotsRules) === false, '/console/ 子路径带查询串也应被禁止');
+  assert(robotsAllowsPath('/console/public/a', robotsRules) === true, '更长的 Allow 规则应覆盖 Disallow');
+  assert(robotsAllowsPath('/other', robotsRules) === true, '无关路径应允许');
+  assert(robotsAllowsPath('/console', 'User-agent: *\nDisallow: /console') === false, '前缀规则应匹配自身路径');
 
   // ---- site crawl mode: cross-page aggregation report.
   const crawl = await crawlSite(`${base}/site/`, { maxPages: 30, maxDepth: 3, concurrency: 4, fetchTimeoutMs: 5000 });
