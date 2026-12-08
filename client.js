@@ -3324,9 +3324,10 @@ window.__ModuleLoader__.load({
         RUNNING.finish(kind);
       }
 
-      function runAudit() {
+      function runAudit(urlOverride) {
         if (RUNNING.task && !RUNNING.task.settled) return;
-        const { url, error: urlError } = normalizeUrl(input);
+        const raw = typeof urlOverride === 'string' && urlOverride ? urlOverride : input;
+        const { url, error: urlError } = normalizeUrl(raw);
         if (urlError) {
           setError(urlError);
           return;
@@ -3349,9 +3350,10 @@ window.__ModuleLoader__.load({
         );
       }
 
-      function runSiteAudit() {
+      function runSiteAudit(urlOverride) {
         if (RUNNING.task && !RUNNING.task.settled) return;
-        const { url, error: urlError } = normalizeUrl(input);
+        const raw = typeof urlOverride === 'string' && urlOverride ? urlOverride : input;
+        const { url, error: urlError } = normalizeUrl(raw);
         if (urlError) {
           setError(urlError);
           return;
@@ -3379,6 +3381,19 @@ window.__ModuleLoader__.load({
         if (busy) return;
         if (mode === 'site') runSiteAudit();
         else runAudit();
+      }
+
+      // Re-audit the page/site currently open in the detail view: same target,
+      // same mode, no trip back to the list. The input box is synced so the
+      // follow-up actions (deep / advice) target the same URL.
+      function rerunAudit() {
+        if (!report) return;
+        if (RUNNING.task && !RUNNING.task.settled) return;
+        const target = report.url;
+        setInput(target);
+        setError(null);
+        if (report.mode === 'site') runSiteAudit(target);
+        else runAudit(target);
       }
 
       function runDeep() {
@@ -4057,7 +4072,18 @@ window.__ModuleLoader__.load({
                 'div',
                 { className: 'seo-wb-detail-head' },
                 h('button', { type: 'button', className: 'seo-wb-btn seo-wb-btn-ghost seo-wb-back', onClick: backToList, 'aria-label': '返回分析列表' }, '← 返回列表'),
-                h('span', { className: 'seo-wb-detail-hint' }, '分析详情'),
+                h('span', { className: 'seo-wb-detail-hint' }, report.fetchedAt ? '分析于 ' + fmtTime(report.fetchedAt) : '分析详情'),
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'seo-wb-btn seo-wb-rerun',
+                    onClick: rerunAudit,
+                    disabled: busy === 'audit' || busy === 'site',
+                    'aria-label': report.mode === 'site' ? '重新体检当前站点' : '重新分析当前页面',
+                  },
+                  busy === 'site' ? '体检中…' : busy === 'audit' ? '分析中…' : '重新体检',
+                ),
               ),
               h(
               'div',
@@ -4383,6 +4409,9 @@ window.__ModuleLoader__.load({
 .seo-wb-perf { display: flex; flex-direction: column; gap: 16px; margin-top: 16px; }
 .seo-wb-detail-head { display: flex; align-items: center; gap: 10px; margin-bottom: 4px; }
 .seo-wb-back { display: inline-flex; align-items: center; gap: 4px; }
+.seo-wb-detail-hint { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.seo-wb-rerun { margin-left: auto; flex: 0 0 auto; }
+.seo-wb-rerun[disabled] { opacity: .6; cursor: default; }
 .seo-wb-detail-hint { font-size: 12px; color: var(--dsw-alias-label-secondary); }
 .seo-wb-issues, .seo-wb-details { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
 .seo-wb-issue, .seo-wb-group { background: var(--dsw-alias-bg-layer-1); border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; overflow: hidden; }
