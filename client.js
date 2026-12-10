@@ -23,7 +23,7 @@ window.__ModuleLoader__.load({
     const LS_MODEL = 'seo-wb-model';
     const LS_GSC = 'seo-wb-gsc';
 
-    const DEFAULT_SETTINGS = { defaultSite: '', psiKey: '', cruxKey: '', timeoutMs: 15000, maxRedirects: 5, maxPages: 100, includePattern: '', excludePattern: '', pathQuotas: '', gscClientId: '', gscClientSecret: '', bingApiKey: '' };
+    const DEFAULT_SETTINGS = { defaultSite: '', psiKey: '', cruxKey: '', timeoutMs: 15000, maxRedirects: 5, maxPages: 100, maxDepth: 5, includePattern: '', excludePattern: '', pathQuotas: '', gscClientId: '', gscClientSecret: '', bingApiKey: '' };
 
     function lsGet(key, fallback) {
       try {
@@ -3133,6 +3133,7 @@ window.__ModuleLoader__.load({
         hint: '只影响站点体检的爬虫行为',
         fields: [
           ['maxPages', '站点体检最大页数', 'text', '单次抓取上限，默认 100（2–200）', '100'],
+          ['maxDepth', '最大抓取深度（1–10 层，默认 5）', 'text', '从起始页/sitemap 页出发最多跟几层站内链接；文档、帮助中心这类深层结构建议 5–7', '5'],
           ['includePattern', '只抓这些路径（正则，可空）', 'text', '作用于站内链接的「路径+查询串」；例 ^/blog/ 只抓博客区；留空 = 全部', '^/blog/'],
           ['excludePattern', '排除这些路径（正则，可空）', 'text', '跳过匹配的站内链接；例 ^/detail/ 跳过详情页（几万页也不会占满上限）；留空 = 不排除', '^/detail/'],
           ['pathQuotas', '路径配额（每行一条：正则=页数）', 'textarea', '例：^/detail/=10 — /detail/ 最多抓 10 页，其余跳过，不占其他页面的额度；留空 = 不限制', '^/detail/=10'],
@@ -3511,6 +3512,7 @@ window.__ModuleLoader__.load({
             fetchTimeoutMs: Number(settings.timeoutMs) || 15000,
             maxRedirects: Number(settings.maxRedirects) || 5,
             maxPages: Number(settings.maxPages) || 30,
+            maxDepth: Number(settings.maxDepth) || 5,
             includePattern: String(settings.includePattern || '').trim(),
             excludePattern: String(settings.excludePattern || '').trim(),
             pathQuotas: String(settings.pathQuotas || '').trim(),
@@ -3844,6 +3846,7 @@ window.__ModuleLoader__.load({
           const data = await postJson('/seo-workbench/api/keywords', {
             url: report.url,
             maxPages: Number(settings.maxPages) || 50,
+            maxDepth: Number(settings.maxDepth) || 5,
             includePattern: (settings.includePattern || '').trim(),
             excludePattern: (settings.excludePattern || '').trim(),
             pathQuotas: settings.pathQuotas || '',

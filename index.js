@@ -657,7 +657,7 @@ function seoToolDefinitions(config, baseAuditOptions, basePsiKey) {
         properties: {
           url: str('站点地址（最好从首页开始）'),
           maxPages: num('最多抓取页数（2–200，默认 30）'),
-          maxDepth: num('最大抓取深度（1–10，默认 3）'),
+          maxDepth: num('最大抓取深度（1–10，默认 5）'),
         },
         required: ['url'],
       },
@@ -665,7 +665,7 @@ function seoToolDefinitions(config, baseAuditOptions, basePsiKey) {
       execute: async (args) => {
         const crawl = await crawlSite(String((args && args.url) || '').trim(), {
           maxPages: clampInt(args && args.maxPages, 2, 200, 30),
-          maxDepth: clampInt(args && args.maxDepth, 1, 10, 3),
+          maxDepth: clampInt(args && args.maxDepth, 1, 10, 5),
           fetchTimeoutMs: baseAuditOptions.timeoutMs,
           maxRedirects: baseAuditOptions.maxRedirects,
           userAgent: baseAuditOptions.userAgent,
@@ -829,7 +829,7 @@ export function apply(ctx, config = {}) {
         handler: createUrlHandler(async (url, body) => {
           const crawl = await crawlSite(url, {
             maxPages: clampInt(body && body.maxPages, 2, 200, 30),
-            maxDepth: clampInt(body && body.maxDepth, 1, 10, 3),
+            maxDepth: clampInt(body && body.maxDepth, 1, 10, 5),
             concurrency: clampInt(body && body.concurrency, 1, 8, 4),
             fetchTimeoutMs: clampInt(body && body.fetchTimeoutMs, 1000, 60000, baseAuditOptions.timeoutMs),
             maxRedirects: clampInt(body && body.maxRedirects, 0, 10, baseAuditOptions.maxRedirects),
@@ -860,7 +860,7 @@ export function apply(ctx, config = {}) {
         handler: createUrlHandler(async (url, body) => {
           const report = await analyzeKeywords(url, {
             maxPages: clampInt(body && body.maxPages, 2, 200, 50),
-            maxDepth: clampInt(body && body.maxDepth, 1, 10, 3),
+            maxDepth: clampInt(body && body.maxDepth, 1, 10, 5),
             concurrency: clampInt(body && body.concurrency, 1, 8, 4),
             fetchTimeoutMs: clampInt(body && body.fetchTimeoutMs, 1000, 60000, baseAuditOptions.timeoutMs),
             maxRedirects: clampInt(body && body.maxRedirects, 0, 10, baseAuditOptions.maxRedirects),
