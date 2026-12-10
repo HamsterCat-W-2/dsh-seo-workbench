@@ -324,6 +324,33 @@ try {
   const orphanRows = site.pages.filter((p) => p.orphan);
   assert(orphanRows.length >= 1, '应标记出孤儿页');
 
+  // A fast sitemap page can finish before the entry, even when the crawl cap is reached.
+  // Its only inbound link is in the slow entry response and must count before scoring.
+  const cappedServer = http.createServer((req, res) => {
+    if (req.url === '/sitemap.xml') {
+      res.end(`<urlset><url><loc>http://127.0.0.1:${cappedServer.address().port}/docs/topic</loc></url></urlset>`);
+      return;
+    }
+    res.setHeader('Content-Type', 'text/html');
+    if (req.url === '/docs') {
+      setTimeout(() => res.end('<html><a href="/docs/topic">Topic</a></html>'), 80);
+      return;
+    }
+    res.end('<html><h1>Topic</h1></html>');
+  });
+  await new Promise((resolve) => cappedServer.listen(0, '127.0.0.1', resolve));
+  try {
+    const entry = `http://127.0.0.1:${cappedServer.address().port}/docs`;
+    const capped = await crawlSite(entry, { maxPages: 2, deadLinkSample: 0 });
+    const cappedReport = buildSiteReport(capped);
+    const topic = cappedReport.pages.find((p) => p.url === `${entry}/topic`);
+    assert(capped.stats.attempted === 2 && cappedReport.pages.length === 2, '到达页数上限时，应等待两个已开始的请求完成');
+    assert(topic?.inlinks === 1 && !topic.orphan, '较晚返回的文档入口应为 sitemap 页面贡献入链');
+    assert(cappedReport.pages.find((p) => p.url === entry)?.orphan === false, '扫描入口应按输入 URL 排除');
+  } finally {
+    await new Promise((resolve) => cappedServer.close(resolve));
+  }
+
   // ---- URL path filters: excludePattern / includePattern (regex over path+query).
   const excl = await crawlSite(`${base}/site/`, { maxPages: 30, maxDepth: 3, fetchTimeoutMs: 5000, excludePattern: '^/detail/' });
   assert(excl.status === 'ok', `exclude 抓取应 ok，实际 ${excl.status}: ${JSON.stringify(excl.error)}`);
