@@ -17,7 +17,7 @@ import { runCrux } from '../lib/crux.js';
 import { runBingSearch } from '../lib/bing.js';
 import { buildAuthUrl, listSitemaps, inspectUrls } from '../lib/gsc.js';
 import { analyzeKeywords, joinSearchData } from '../lib/keywords.js';
-import { validateHreflangs } from '../lib/hreflang.js';
+import { parseHreflangCode, validateHreflangs } from '../lib/hreflang.js';
 import { validateSchema } from '../lib/schema.js';
 
 const PAGE = `<!doctype html>
@@ -412,6 +412,10 @@ try {
 
   // ---- hreflang deep validation (pure unit tests + site fixture).
   {
+    // Valid region subtags must survive normalization in both writing styles.
+    for (const code of ['pt-BR', 'pt-br', 'en-GB']) {
+      assert(parseHreflangCode(code).valid, `${code} 应通过地区码校验`);
+    }
     const a = 'https://example.com';
     const good = validateHreflangs([
       { url: `${a}/a`, finalUrl: `${a}/a`, status: 200, canonical: `${a}/a`, noindex: false,
