@@ -14,7 +14,6 @@ window.__ModuleLoader__.load({
 
     // ---------------------------------------------------------------- utils
 
-    const AUDIT_STAGES = ['抓取页面', '解析 HTML', '抓取 robots / sitemap', '运行检查', '计算得分'];
     const DEEP_STAGES = ['启动本地 Chrome', '渲染页面', '采集 CWV 指标'];
     const SITE_STAGES = ['抓取 robots / sitemap', '遍历站内链接', '抓取页面', '检测死链', '跨页聚合评分'];
     const SEVERITY_LABELS = { critical: '严重', high: '高', medium: '中', low: '低' };
@@ -51,7 +50,11 @@ window.__ModuleLoader__.load({
 
     function readView() {
       const raw = lsGet(LS_VIEW, null);
-      return raw && typeof raw === 'object' ? raw : {};
+      if (!raw || typeof raw !== 'object') return {};
+      // Old snapshots contain report-specific state. Restore only the input
+      // so data from a removed single-page report cannot leak into a site audit.
+      if (raw.report && raw.report.mode !== 'site') return { input: raw.input };
+      return raw;
     }
     function sanitizeView(next) {
       // A snapshot may be taken mid-request; restoring "loading: true" would
@@ -96,20 +99,26 @@ window.__ModuleLoader__.load({
     }
     function histUpsert(entry) {
       const next = [entry, ...histAll().filter((x) => x.id !== entry.id)];
-      // History is grouped as projects (one per site): newest 10 runs per site,
-      // 100 runs total as a safety cap.
+      // Apply the 10-per-site and 100-overall limits to site reports only.
+      // Keep hidden legacy reports in place without using up visible slots.
       const perSite = new Map();
       const kept = [];
+      let siteRuns = 0;
       for (const item of next) {
+        if (item?.report?.mode !== 'site') {
+          kept.push(item);
+          continue;
+        }
+        if (siteRuns >= 100) continue;
         const site = domainOf(item.url) || item.url;
         const seen = perSite.get(site) || 0;
         if (seen >= 10) continue;
         perSite.set(site, seen + 1);
+        siteRuns += 1;
         kept.push(item);
       }
-      const capped = kept.slice(0, 100);
-      lsSet(LS_HISTORY, capped);
-      return capped;
+      lsSet(LS_HISTORY, kept);
+      return kept;
     }
     function histPatch(id, patch) {
       const next = histAll().map((entry) => (entry.id === id ? { ...entry, ...patch } : entry));
@@ -2349,7 +2358,7 @@ window.__ModuleLoader__.load({
       const code = err && err.code;
       const message = err && err.message;
       if (/quota\s+exceeded/i.test(message || '')) {
-        return 'PageSpeed 免费匿名配额已用尽。在设置里填入你自己的 API Key，或在 profile cordis.patch.yml 的 seo-workbench 行加 config.psiKey / 环境变量 PSI_API_KEY 后重试。';
+        return 'PageSpeed 免费匿名配额已用尽。请通过宿主配置 config.psiKey 或环境变量 PSI_API_KEY 配置密钥后重试。';
       }
       if (code === 'chrome-unavailable' || code === 'chrome-start-failed') {
         return message || '本地 Chrome 不可用，深度检测无法进行';
@@ -3104,18 +3113,17 @@ window.__ModuleLoader__.load({
     const SETTINGS_SECTIONS = [
       {
         title: '通用',
-        hint: '两种模式都用到的设置',
+        hint: '站点体检的默认网址和抓取设置',
         fields: [
-          ['defaultSite', '默认网址', 'text', '输入框自动预填的网址（单页分析和站点体检共用）', 'https://example.com'],
-          ['timeoutMs', '抓取超时（毫秒）', 'text', '单页抓取和站点体检每个页面请求的超时，默认 15000', '15000'],
+          ['defaultSite', '默认网址', 'text', '输入框自动预填的站点网址', 'https://example.com'],
+          ['timeoutMs', '抓取超时（毫秒）', 'text', '站点体检每个页面请求的超时，默认 15000', '15000'],
           ['maxRedirects', '最大重定向数', 'text', '单个页面最多跟随的重定向次数，默认 5', '5'],
         ],
       },
       {
-        title: '单页分析 / 深度检测',
-        hint: '只影响单页分析（含深度检测的 PageSpeed 回退）',
+        title: '性能检测',
+        hint: '配置性能数据来源',
         fields: [
-          ['psiKey', 'PageSpeed API Key', 'text', '可选；仅当本机没有 Chrome 时深度检测才回退到 PageSpeed', 'AIza…'],
           ['cruxKey', 'CrUX API Key', 'text', '可选；「字段数据」卡片用它拉真实用户 CWV（Chrome UX Report API）', 'AIza…'],
         ],
       },
@@ -3223,7 +3231,6 @@ window.__ModuleLoader__.load({
       const svIndex = svRecord(sv.indexStatus);
       const TAB_IDS = ['issues', 'chat', 'details', 'schema', 'overview', 'diff', 'links', 'keywords', 'search', 'index', 'semrush', 'perf', 'fix', 'advice'];
       const [input, setInput] = useState(sv.input || '');
-      const [mode, setMode] = useState(sv.mode === 'site' ? 'site' : 'page'); // 'page' | 'site'
       const [busy, setBusy] = useState(null);
       const [progress, setProgress] = useState(null);
       const [report, setReport] = useState(() => svReport);
@@ -3245,7 +3252,7 @@ window.__ModuleLoader__.load({
       const [copied, setCopied] = useState(null);
       const [settingsOpen, setSettingsOpen] = useState(false);
       const [settings, setSettings] = useState(() => ({ ...DEFAULT_SETTINGS, ...lsGet(LS_SETTINGS, {}) }));
-      const [history, setHistory] = useState(() => lsGet(LS_HISTORY, []));
+      const [history, setHistory] = useState(histAll);
       const [historyOpen, setHistoryOpen] = useState(true);
       const [collapsedProjects, setCollapsedProjects] = useState(() => new Set());
       const toggleProject = (key) => {
@@ -3340,7 +3347,7 @@ window.__ModuleLoader__.load({
           setProgress(null);
           return undefined;
         }
-        const stages = busy === 'site' ? SITE_STAGES : busy === 'audit' ? AUDIT_STAGES : DEEP_STAGES;
+        const stages = busy === 'site' ? SITE_STAGES : DEEP_STAGES;
         setProgress({ stage: 0, stages });
         const timer = setInterval(
           () => setProgress((p) => (p ? { ...p, stage: Math.min(p.stage + 1, p.stages.length - 1) } : p)),
@@ -3355,11 +3362,11 @@ window.__ModuleLoader__.load({
       useEffect(() => {
         clearTimeout(viewSaveTimer.current);
         viewSaveTimer.current = setTimeout(() => {
-          writeView({ input, mode, tab, report, deep, advice, schema, fix, crux, keywords, search, indexStatus });
+          writeView({ input, tab, report, deep, advice, schema, fix, crux, keywords, search, indexStatus });
         }, 300);
         return () => clearTimeout(viewSaveTimer.current);
         // eslint-disable-next-line react-hooks/exhaustive-deps
-      }, [input, mode, tab, report, deep, advice, schema, fix, crux, keywords, search, indexStatus]);
+      }, [input, tab, report, deep, advice, schema, fix, crux, keywords, search, indexStatus]);
 
       // Follow the module-scope RUNNING registry: a task started here keeps
       // running across unmounts; on remount we resume busy/progress and apply
@@ -3462,38 +3469,12 @@ window.__ModuleLoader__.load({
           RUNNING.finish(kind);
           return;
         }
-        if (kind === 'audit' || kind === 'site') applyReport(result);
+        if (kind === 'site') applyReport(result);
         else if (kind === 'deep') applyDeepResult(result);
         else if (kind === 'advice') applyAdviceResult(result);
         else if (kind === 'schema') applySchemaResult(result);
         else if (kind === 'fix') applyFixResult(result);
         RUNNING.finish(kind);
-      }
-
-      function runAudit(urlOverride) {
-        if (RUNNING.task && !RUNNING.task.settled) return;
-        const raw = typeof urlOverride === 'string' && urlOverride ? urlOverride : input;
-        const { url, error: urlError } = normalizeUrl(raw);
-        if (urlError) {
-          setError(urlError);
-          return;
-        }
-        setError(null);
-        // The request lives in module scope (RUNNING): switching panels
-        // unmounts this component but the audit keeps running, and the result
-        // is applied when the panel comes back.
-        RUNNING.begin(
-          'audit',
-          postJson('/seo-workbench/api/audit', {
-            url,
-            fetchTimeoutMs: Number(settings.timeoutMs) || 15000,
-            maxRedirects: Number(settings.maxRedirects) || 5,
-          }).then((data) => {
-            if (data.status === 'error') throw new Error((data.error && data.error.message) || '审计失败');
-            return data;
-          }),
-          persistReportResult,
-        );
       }
 
       function runSiteAudit(urlOverride) {
@@ -3526,21 +3507,17 @@ window.__ModuleLoader__.load({
 
       function startAnalyze() {
         if (busy) return;
-        if (mode === 'site') runSiteAudit();
-        else runAudit();
+        runSiteAudit();
       }
 
-      // Re-audit the page/site currently open in the detail view: same target,
-      // same mode, no trip back to the list. The input box is synced so the
-      // follow-up actions (deep / advice) target the same URL.
+      // Keep the current site and URL in sync when rerunning from its report.
       function rerunAudit() {
         if (!report) return;
         if (RUNNING.task && !RUNNING.task.settled) return;
         const target = report.url;
         setInput(target);
         setError(null);
-        if (report.mode === 'site') runSiteAudit(target);
-        else runAudit(target);
+        runSiteAudit(target);
       }
 
       function runDeep() {
@@ -4006,7 +3983,6 @@ window.__ModuleLoader__.load({
       }
       function openHistory(entry) {
         setInput(entry.url);
-        setMode(entry.mode || 'page');
         setReport(entry.report);
         setDeep(entry.deep || null);
         setCrux(entry.crux || null);
@@ -4059,9 +4035,12 @@ window.__ModuleLoader__.load({
       const keywordsOk = keywords && keywords.data && keywords.data.status === 'ok' ? keywords.data : null;
       const issueCount = report && report.issues ? report.issues.length : 0;
       const isSiteReport = report && report.mode === 'site';
+      // Preserve older records in storage while exposing only site reports.
+      const hasSiteHistory = history.some((entry) => entry?.report?.mode === 'site');
       const historyGroups = (() => {
         const map = new Map();
         for (const entry of history) {
+          if (entry?.report?.mode !== 'site') continue;
           const key = domainOf(entry.url) || entry.url;
           if (!map.has(key)) map.set(key, { key, entries: [] });
           map.get(key).entries.push(entry);
@@ -4089,27 +4068,25 @@ window.__ModuleLoader__.load({
         return null;
       };
       const runningLabel =
-        busy === 'audit'
-          ? '分析页面中…'
-          : busy === 'site'
-            ? '站点体检中…'
-            : busy === 'deep'
-              ? '深度检测中（本地 Chrome 实测）…'
-              : schema.loading
-                ? '检测结构化数据…'
-                : fix.loading
-                  ? '模型生成 AI 修复清单中…'
-                  : advice.loading
-                    ? '生成 AI 建议中…'
-                    : keywords.loading
-                      ? '抓取页面、提取关键词…'
-                      : search.loading
-                        ? '查询搜索数据…'
-                        : indexStatus.loading
-                          ? '读取索引状态…'
-                          : crux && crux.loading
-                            ? '获取 CrUX 字段数据…'
-                            : null;
+        busy === 'site'
+          ? '站点体检中…'
+          : busy === 'deep'
+            ? '深度检测中（本地 Chrome 实测）…'
+            : schema.loading
+              ? '检测结构化数据…'
+              : fix.loading
+                ? '模型生成 AI 修复清单中…'
+                : advice.loading
+                  ? '生成 AI 建议中…'
+                  : keywords.loading
+                    ? '抓取页面、提取关键词…'
+                    : search.loading
+                      ? '查询搜索数据…'
+                      : indexStatus.loading
+                        ? '读取索引状态…'
+                        : crux && crux.loading
+                          ? '获取 CrUX 字段数据…'
+                          : null;
 
       return h(
         'div',
@@ -4160,28 +4137,6 @@ window.__ModuleLoader__.load({
 
         !report ? h(
           'div',
-          { className: 'seo-wb-mode', role: 'tablist', 'aria-label': '分析模式' },
-          [
-            ['page', '单页分析'],
-            ['site', '站点体检'],
-          ].map(([id, label]) =>
-            h(
-              'button',
-              {
-                key: id,
-                type: 'button',
-                role: 'tab',
-                'aria-selected': mode === id,
-                className: `seo-wb-mode-btn${mode === id ? ' seo-wb-mode-active' : ''}`,
-                onClick: () => setMode(id),
-              },
-              label,
-            ),
-          ),
-        ) : null,
-
-        !report ? h(
-          'div',
           { className: 'seo-wb-analyze' },
           h('input', {
             className: 'seo-wb-input',
@@ -4193,7 +4148,7 @@ window.__ModuleLoader__.load({
                 startAnalyze();
               }
             },
-            placeholder: mode === 'site' ? '输入站点域名，例如 example.com（会抓取站内页面）' : '输入域名，例如 example.com',
+            placeholder: '输入站点域名，例如 example.com（会抓取站内页面）',
             maxLength: 2048,
             'aria-label': '要分析的网址',
             spellCheck: false,
@@ -4201,13 +4156,13 @@ window.__ModuleLoader__.load({
           h(
             'button',
             { type: 'button', className: 'seo-wb-btn seo-wb-btn-primary seo-wb-analyze-btn', onClick: startAnalyze, disabled: !!busy },
-            busy === 'audit' ? '分析中…' : busy === 'site' ? '体检中…' : mode === 'site' ? '站点体检' : '分析',
+            busy === 'site' ? '体检中…' : '站点体检',
           ),
         ) : null,
 
         !report ? h(Progress, { progress }) : null,
         h(Spinner, {
-          label: busy === 'deep' ? '深度检测中…' : busy === 'advice' ? '正在生成 AI 建议…' : busy === 'audit' ? '分析中…' : busy === 'site' ? '站点体检中…（最多抓取设置里的页数）' : null,
+          label: busy === 'deep' ? '深度检测中…' : busy === 'advice' ? '正在生成 AI 建议…' : busy === 'site' ? '站点体检中…（最多抓取设置里的页数）' : null,
         }),
 
         error ? h('div', { className: 'seo-wb-error', role: 'alert' }, h('span', { className: 'seo-wb-error-mark' }, '!'), h('span', null, error)) : null,
@@ -4227,10 +4182,10 @@ window.__ModuleLoader__.load({
                     type: 'button',
                     className: 'seo-wb-btn seo-wb-rerun',
                     onClick: rerunAudit,
-                    disabled: busy === 'audit' || busy === 'site',
-                    'aria-label': report.mode === 'site' ? '重新体检当前站点' : '重新分析当前页面',
+                    disabled: busy === 'site',
+                    'aria-label': '重新体检当前站点',
                   },
-                  busy === 'site' ? '体检中…' : busy === 'audit' ? '分析中…' : '重新体检',
+                  busy === 'site' ? '体检中…' : '重新体检',
                 ),
               ),
               h(
@@ -4379,7 +4334,7 @@ window.__ModuleLoader__.load({
               ),
             )
           : !busy
-            ? h('div', { className: 'seo-wb-empty seo-wb-empty-hero' }, mode === 'site' ? '输入站点域名，点击「站点体检」：自动抓取站内页面，检查重复标题/描述、薄内容、孤儿页、死链，并给出整站评分' : '输入网址，点击「分析」，查看可抓取性、技术基础、On-Page 与内容质量评分')
+            ? h('div', { className: 'seo-wb-empty seo-wb-empty-hero' }, '输入站点域名开始体检。')
             : null,
 
         !report ? h(
@@ -4389,7 +4344,7 @@ window.__ModuleLoader__.load({
               'div',
               { className: 'seo-wb-panel-head' },
               h('div', { className: 'seo-wb-section-title' }, '分析历史'),
-              history.length ? h('button', { type: 'button', className: 'seo-wb-btn seo-wb-btn-mini', onClick: () => setHistory([]) }, '清空') : null,
+              hasSiteHistory ? h('button', { type: 'button', className: 'seo-wb-btn seo-wb-btn-mini', onClick: () => setHistory((prev) => prev.filter((entry) => entry?.report?.mode !== 'site')) }, '清空') : null,
               h(
                 'button',
                 {
@@ -4403,7 +4358,7 @@ window.__ModuleLoader__.load({
               ),
             ),
             historyOpen
-              ? history.length
+              ? hasSiteHistory
                 ? h(
                     'div',
                     { className: 'seo-wb-history-list' },

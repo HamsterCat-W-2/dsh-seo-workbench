@@ -5,26 +5,16 @@ A DeepSeek Harness plugin that runs technical SEO audits of websites from a dedi
 - **Entry point**: a **SEO 分析** row in the left navigation sidebar (same surface as Plugins/Settings) opens the workbench page in the central column
 
 - Package: `@local/seo-workbench`
-- Host half: audit engine (fetch → parse → 21 checks in 4 weighted groups → score → issues), runs in the DSH process
+- Host half: site audit engine (crawl → parse → aggregate cross-page checks → score and issues), runs in the DSH process
 - Client half: left-sidebar row + central panel UI, calls the engine over the Host's local web server
 
 ## Usage
 
 1. Click **SEO 分析** in the left navigation sidebar to open the workbench page.
-2. Pick a mode above the input: **单页分析** (quick health check of one URL) or **站点体检**
-   (crawl the site and aggregate cross-page findings). Enter a URL (scheme is optional,
-   `https://` is assumed) and click **分析 / 站点体检**. While it runs, the analysis pipeline
-   is shown as a step flow (fetch → parse → robots/sitemap → checks → score; site mode:
-   robots/sitemap → crawl links → fetch pages → dead links → aggregate).
-3. The workbench shows a 0–100 weighted total score, four group scores, a prioritized issue list
-   (severity + impact → evidence → fix), the per-check detail, and a page overview.
-4. **导出 .md** downloads a full Markdown report; **复制** copies it to the clipboard.
-5. **深度检测（CWV）** measures real Core Web Vitals (LCP / CLS / TTFB / FCP + TBT)
-   in a throwaway headless checkout of the local **Google Chrome**, right on this machine —
-   no Google API key, no network quota, and it also sees JS-rendered JSON-LD schema.
-   A Google PageSpeed Insights fallback (and its optional key) is used only when Chrome
-   is unavailable; `<chrome path>` can be overridden with `SEO_WB_CHROME_PATH` or the plugin
-   row `config.chromePath`.
+2. Enter a site URL and click **站点体检**. The workbench assumes `https://` when the scheme is omitted.
+3. Review the weighted score, prioritized issues, check details and site overview.
+4. **导出 .md** downloads a Markdown report. **复制** copies it to the clipboard.
+5. **性能检测** shows CrUX field data when configured. Local Chrome and PageSpeed lab diagnostics are also available through the `seo_deep` agent tool.
 6. **AI 建议** sends the report plus whatever extra data you already loaded (深度检测 lab CWV,
    CrUX 字段数据, GSC/Bing 搜索数据, 关键词分析) to the model selected in the top bar, so the
    prioritized advice is based on ALL collected evidence — not just the audit scores. Returns a prioritized
@@ -51,7 +41,7 @@ A DeepSeek Harness plugin that runs technical SEO audits of websites from a dedi
    delete a single row, or clear all. 深度检测 / AI 建议 / 字段数据（CrUX）/ 搜索数据
    (GSC/Bing) results are saved into the same entry — badges `深度` / `AI` / `字段` / `搜索`
    / `站点` mark which ones the entry already has.
-9. **⚙ 设置** configures a default site (prefills the input), a PageSpeed API Key, the fetch
+9. **⚙ 设置** configures a default site (prefills the input), the fetch
    timeout, the max redirect count, the 站点体检 page cap (maxPages), two optional path
    filters for the crawl (**只抓这些路径** `includePattern` / **排除这些路径**
    `excludePattern`), and **路径配额** (`pathQuotas`): newline-separated `regex=pages`
@@ -61,7 +51,7 @@ A DeepSeek Harness plugin that runs technical SEO audits of websites from a dedi
    localStorage and override the row `config` per request. The crawl also respects
    `robots.txt` `Crawl-delay` (automatic slowdown) and adapts its concurrency to page
    availability (backs off on failures, ramps up on fast responses).
-10. **字段数据（CrUX）** — under a single-page report, the CrUX card fetches real-user Core Web
+10. **字段数据（CrUX）** — in the site report’s performance tab, the CrUX card fetches real-user Core Web
    Vitals (LCP / CLS / INP / FCP / TTFB, p75 over ~28 days) from the Chrome UX Report API
    (`POST /seo-workbench/api/crux`). Needs an optional CrUX API Key (设置 → 深度检测 →
    CrUX API Key, or env `CRUX_API_KEY`); sites with too little traffic report 样本不足.
@@ -84,11 +74,10 @@ A DeepSeek Harness plugin that runs technical SEO audits of websites from a dedi
    self-referencing entries, reciprocal pairs (A→B requires B→A), `x-default` presence,
    valid ISO 639-1 + ISO 3166-1 codes (`en-GB`, never `en-UK`), duplicate language codes
    pointing at different URLs, canonical-in-set agreement, and target reachability
-   (200 + indexable). Issues are reported in 可抓取与索引 with 涉及页面 details; the
-   single-page audit checks codes / x-default / self-reference too.
+   (200 + indexable). Issues are reported in 可抓取与索引 with 涉及页面 details.
 14. **Agent 工具（在对话里让 agent 直接分析）** — while the workbench panel is open, the
    plugin registers its analysis capabilities as DSH agent tools
-   (`seo_audit_page` / `seo_audit_site` / `seo_keywords` / `seo_deep` / `seo_crux` /
+   (`seo_audit_site` / `seo_keywords` / `seo_deep` / `seo_crux` /
    `seo_bing` / `seo_gsc_search`), so you can simply ask the chat agent
    “帮我分析 https://example.com 的 SEO” and it calls the tool and answers with a
    bounded summary. The tools are **`when`-gated**: they are only described to /
@@ -141,14 +130,10 @@ measured by a lab run; the card shows `—` locally. Chrome is launched with `--
 
 | Group (weight) | Checks |
 |---|---|
-| 可抓取与索引 (0.35) | HTTP status & redirects, robots.txt (whole-site block, sitemap line, blocked asset paths), sitemap discovery (absolute URLs, 50k limit, lastmod), canonical (existence, self-reference, protocol, www, trailing slash, cross-domain), meta robots (incl. X-Robots-Tag) |
-| 技术基础 (0.25) | HTTPS, HTTP→HTTPS redirect, HSTS header, mixed content, viewport (initial-scale), html lang (BCP-47 validity), hreflang (codes, self-reference, x-default, mixed HTML/Link header, canonical-in-set), page weight, URL structure, cache-control, link counts |
-| On-Page (0.30) | title length (display width: 50–60 ≈ 25–30 CJK chars), meta description length (display width), H1 structure, heading hierarchy (level skips), image alt (missing or unhelpful), image format (WebP/AVIF), responsive images (srcset), lazy loading, JSON-LD schema (invalid blocks, Microdata fallback) |
-| 内容质量 (0.10) | content thickness (word equivalent: CJK counts 2:1), duplicate title/description, E-E-A-T signals (author/date/contact/privacy) |
-
-Site mode adds cross-page checks: sitemap quality (broken URLs, noindex URLs), duplicate
-title/description (hreflang alternates excluded), thin pages, orphan pages, dead links,
-redirect chains, language distribution.
+| 可抓取与索引 (0.35) | robots.txt, sitemap, crawl status, canonical, noindex, hreflang |
+| On-Page (0.30) | title, description, H1 and image alt coverage |
+| 内容质量 (0.20) | thin content, duplicate titles and descriptions |
+| 站点结构 (0.15) | orphan pages, dead links and redirects |
 
 ## Development steps
 
@@ -170,7 +155,7 @@ redirect chains, language distribution.
 - Analysis reads the server-rendered HTML only (no JavaScript execution). JSON-LD injected by
   client-side JS is not detected by the basic audit; the deep check (local Chrome) runs the
   page and sees the rendered JSON-LD, and the result is shown in the deep-check section.
-- The deep check is a local Chrome lab measurement (LCP/CLS/TTFB/FCP + TBT, mobile viewport);
+- The `seo_deep` tool runs a local Chrome lab measurement (LCP/CLS/TTFB/FCP + TBT, mobile viewport);
   INP needs real user interaction and shows `—`. Google PageSpeed Insights is only used as a
   fallback when Chrome is unavailable.
 - 站点体检 is bounded (default 100 pages, configurable up to 200), respects `robots.txt`
@@ -191,7 +176,7 @@ redirect chains, language distribution.
 
 | File | Purpose |
 |---|---|
-| `index.js` | Host half: webServer routes (`/seo-workbench/api/audit`, `/deep`, `/models`, `/advice`, `/site-audit`, `/crux`, `/bing`, `/gsc/auth-url`, `/gsc/token`, `/gsc/sites`, `/gsc/search`, `/gsc/sitemaps`, `/gsc/inspect`, `/tools/scope`) + panel-gated agent tools (`seo_audit_page`, `seo_audit_site`, `seo_keywords`, `seo_deep`, `seo_crux`, `seo_bing`, `seo_gsc_search`) |
+| `index.js` | Host half: webServer routes (`/seo-workbench/api/site-audit`, `/deep`, `/models`, `/advice`, `/crux`, `/bing`, `/gsc/auth-url`, `/gsc/token`, `/gsc/sites`, `/gsc/search`, `/gsc/sitemaps`, `/gsc/inspect`, `/tools/scope`) + panel-gated agent tools (`seo_audit_site`, `seo_keywords`, `seo_deep`, `seo_crux`, `seo_bing`, `seo_gsc_search`) |
 | `lib/engine.js` | `runAudit()` orchestration |
 | `lib/fetch.js` | HTTP fetch w/ redirect chain, timeout, size cap |
 | `lib/parse.js` | Dependency-free HTML / robots.txt / sitemap parsing |

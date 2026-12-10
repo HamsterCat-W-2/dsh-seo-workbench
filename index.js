@@ -5,7 +5,6 @@
  * which the Client half calls with plain fetch (same-origin, credentialed).
  *
  * Routes:
- *   POST /seo-workbench/api/audit    { url, fetchTimeoutMs?, maxRedirects? } → AuditReport
  *   POST /seo-workbench/api/deep     { url, psiKey? } → PageSpeed Insights result (CWV + Lighthouse + schema)
  *   GET  /seo-workbench/api/models   → { status, providers: [{ id, name, models: [{ id, name }] }] }
  *   POST /seo-workbench/api/advice   { url, report, model: { provider, model } } → { status, text }
@@ -16,7 +15,7 @@
  * because linked bundles cannot import @deepseek-ai/dsh-llm (see NOTE).
  */
 
-import { runAudit, runPageSpeed } from './lib/engine.js';
+import { runPageSpeed } from './lib/psi.js';
 import { runLocalDeep } from './lib/localdeep.js';
 import { analyzeKeywords, joinSearchData } from './lib/keywords.js';
 import { crawlSite } from './lib/crawl.js';
@@ -139,7 +138,7 @@ function messageText(chunk) {
 function explainPsiError(message) {
   const m = String(message || '');
   if (/quota\s+exceeded/i.test(m)) {
-    return 'PageSpeed 免费匿名配额已用尽（报错来自匿名身份或该 key 所属的项目）。请填写你自己的 API Key（设置 → PageSpeed API Key），或在 Google Cloud 新建一个项目的 key。';
+    return 'PageSpeed 配额已用尽。请检查密钥所属项目的配额，或通过宿主配置 config.psiKey 或环境变量 PSI_API_KEY 设置可用密钥。';
   }
   if (/permission denied on the service/i.test(m)) {
     return '这个 key 被「应用限制」挡住了：HTTP referrer / IP 限制对本地宿主发出的请求无效（请求没有浏览器 referrer）。请到 Google Cloud → API 和服务 → 凭据 → 编辑该 key：应用限制选「无」，API 限制只保留 PageSpeed Insights API。保存后一般 1–5 分钟生效。';
@@ -528,20 +527,6 @@ function issuesLine(report, limit = 5) {
     .join('\n');
 }
 
-function summarizePage(report) {
-  if (!report || report.status === 'error') return failText(report);
-  const page = report.page || {};
-  return [
-    `## 单页 SEO 体检：${report.url}`,
-    `- 总分 **${report.score ? report.score.total : '?'}/100** · ${groupLine(report)}`,
-    `- HTTP ${page.httpStatus ?? '?'} · 重定向 ${(page.redirectChain || []).length} 跳 · 体积 ${page.bytes ? `${Math.round(page.bytes / 1024)} KB` : '?'}`,
-    `- 问题 ${(report.issues || []).length} 条：`,
-    issuesLine(report),
-    '',
-    '（完整报告、评分明细与导出在侧边栏「SEO 分析」工作台里）',
-  ].join('\n');
-}
-
 function summarizeSite(report) {
   if (!report || report.status === 'error') return failText(report);
   const stats = report.stats || {};
@@ -628,27 +613,6 @@ function seoToolDefinitions(config, baseAuditOptions, basePsiKey) {
   const num = (desc) => ({ type: 'number', description: desc });
 
   return [
-    {
-      name: 'seo_audit_page',
-      description: '对单个网页做技术 SEO 体检：可抓取性（robots/sitemap/canonical）、技术基础（HTTPS/混合内容/性能）、On-Page（标题/描述/H1/图片）、内容质量，返回 0–100 总分、分组得分和问题清单。',
-      parameters: {
-        type: 'object',
-        properties: {
-          url: str('要分析的网页地址（https:// 开头）'),
-          fetchTimeoutMs: num('抓取超时毫秒（1000–60000，默认 15000）'),
-        },
-        required: ['url'],
-      },
-      output: TOOL_OUTPUT,
-      execute: async (args) => {
-        const url = String((args && args.url) || '').trim();
-        const report = await runAudit(url, {
-          ...baseAuditOptions,
-          timeoutMs: clampInt(args && args.fetchTimeoutMs, 1000, 60000, baseAuditOptions.timeoutMs),
-        });
-        return summarizePage(report);
-      },
-    },
     {
       name: 'seo_audit_site',
       description: '对一个站点做整站 SEO 体检：从首页+sitemap 出发抓取站内页面（遵守 robots.txt、限深限量），跨页聚合重复标题/描述、薄内容、孤儿页、死链、孤儿、canonical、noindex、hreflang 校验，返回总分、分组得分与按严重度排序的问题清单。耗时较长。',
@@ -800,27 +764,9 @@ export function apply(ctx, config = {}) {
   let toolsEnabled = false;
   const llm = ctx.llm;
 
-  // POST /api/audit — body may override fetch tunables per request.
-  ctx.effect(
-    () =>
-      ctx.webServer.register({
-        kind: 'exact',
-        path: `${API}audit`,
-        handler: createUrlHandler((url, body) => {
-          const options = {
-            ...baseAuditOptions,
-            timeoutMs: clampInt(body && body.fetchTimeoutMs, 1000, 60000, baseAuditOptions.timeoutMs),
-            maxRedirects: clampInt(body && body.maxRedirects, 0, 10, baseAuditOptions.maxRedirects),
-          };
-          return runAudit(url, options);
-        }),
-      }),
-    'seo-workbench: audit route',
-  );
-
   // POST /api/site-audit — crawl the site (robots-respecting, same-host, BFS
   // from the start URL + sitemap, bounded by maxPages/maxDepth) and aggregate
-  // cross-page checks into a report shaped like the single-page audit.
+  // cross-page checks into a site report.
   ctx.effect(
     () =>
       ctx.webServer.register({
@@ -902,7 +848,7 @@ export function apply(ctx, config = {}) {
               status: 'error',
               error: {
                 code: 'chrome-unavailable',
-                message: `${local.error.message} 且未配置 PageSpeed API Key（设置 → PageSpeed API Key），无法做深度检测。`,
+                message: `${local.error.message} 且未配置 PageSpeed API Key。可通过宿主配置 config.psiKey 或环境变量 PSI_API_KEY 设置密钥。`,
               },
             };
           }
