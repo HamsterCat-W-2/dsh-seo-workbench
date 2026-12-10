@@ -18,7 +18,7 @@ import { runBingSearch } from '../lib/bing.js';
 import { buildAuthUrl, listSitemaps, inspectUrls } from '../lib/gsc.js';
 import { analyzeKeywords, joinSearchData } from '../lib/keywords.js';
 import { parseHreflangCode, validateHreflangs } from '../lib/hreflang.js';
-import { validateSchema } from '../lib/schema.js';
+import { summarizeSchemaResult, validateSchema } from '../lib/schema.js';
 
 const PAGE = `<!doctype html>
 <html>
@@ -514,6 +514,22 @@ try {
   const productWarnings = pricedProduct.blocks[0].nodes[0].valueWarnings || [];
   assert(productWarnings.some((w) => w.includes('数字')), '非数字 price 应触发格式警告');
   assert(productWarnings.some((w) => w.includes('ISO 8601')), '非 ISO 日期应触发格式警告');
+
+  // Optional organization properties and retired FAQ rich results are
+  // independent of syntax errors and must not affect the rich-result counts.
+  const organization = summarizeSchemaResult(validateSchema(ldPage({
+    '@context': 'https://schema.org', '@type': 'Organization', name: 'Example', url: base, logo: base + '/logo.png',
+  })));
+  assert(organization.problems[0].recommended.includes('contactPoint') &&
+    organization.problems[0].missing.length === 0 && organization.rich.total === 0,
+  'Organization.contactPoint 应为可选建议，不应计入富结果预检');
+  const faq = summarizeSchemaResult(validateSchema(ldPage({
+    '@context': 'https://schema.org', '@type': 'FAQPage',
+    mainEntity: [{ '@type': 'Question', name: 'Question', acceptedAnswer: { '@type': 'Answer', text: 'Answer' } }],
+  })));
+  assert(faq.hasJsonLd && faq.rich.total === 0, 'FAQPage 应保留在覆盖率统计中，排除在富结果预检之外');
+  const invalid = summarizeSchemaResult(validateSchema('<script type="application/ld+json">{</script>'));
+  assert(invalid.syntaxErrors === 1 && invalid.syntaxMessages[0].includes('第 1 段'), '语法错误应保留块编号和详情');
 
   const crawler = await crawlSite(`${base}/good`, { maxPages: 10, maxDepth: 2, concurrency: 2, fetchTimeoutMs: 5000 });
   const homeRecord = crawler.pages.find((p) => new URL(p.url).pathname === '/good');

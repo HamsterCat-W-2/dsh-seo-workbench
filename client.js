@@ -1105,9 +1105,25 @@ window.__ModuleLoader__.load({
       }
       const pagesTotal = summary.pages || 0;
       const pct = pagesTotal ? Math.round((summary.coverage || 0) * 100) + '%' : '—';
-      const richMissing = (summary.rich && summary.rich.missing) || [];
-      const richOk = summary.rich && summary.rich.total > 0 && richMissing.length === 0;
-      const problemPages = summary.problemPages || [];
+      // Read old snapshots too. They stored recommendations and errors
+      // together, and their rich-result totals include retired rules.
+      const rich = summary.version === 2 ? summary.rich : null;
+      const richMissing = rich?.missing || [];
+      const richOk = rich?.satisfied === rich?.total;
+      const recommendations = new Map();
+      const problemPages = [];
+      for (const page of summary.problemPages || []) {
+        const errors = [];
+        for (const problem of page.problems || []) {
+          if (problem.missing?.length || problem.badValues?.length || problem.richMissing?.length) errors.push(problem);
+          for (const field of problem.recommended || []) {
+            const label = `${problem.type || 'JSON-LD'}.${field}`;
+            if (!recommendations.has(label)) recommendations.set(label, new Set());
+            recommendations.get(label).add(page.url);
+          }
+        }
+        if (page.syntaxErrors || errors.length) problemPages.push({ ...page, problems: errors });
+      }
       const missingPages = summary.missingPages || [];
       const rows = (pages || []).filter((p) => p && p.schema);
       return h(
@@ -1127,19 +1143,22 @@ window.__ModuleLoader__.load({
         summary.types && summary.types.length
           ? h('div', { className: 'seo-wb-schema-types' }, summary.types.map((t) => h('span', { key: t.type, className: 'seo-wb-chip seo-wb-chip-schema' }, `${t.type} ×${t.count}`)))
           : null,
-        summary.rich && summary.rich.total
+        rich?.total
           ? h(
               'div',
               { className: 'seo-wb-schema-rich' + (richOk ? '' : ' is-bad') },
-              h('strong', null, `富结果条件：${summary.rich.satisfied}/${summary.rich.total} 个 block 满足`),
-              richOk ? null : h('span', null, ' · 仍缺：' + richMissing.slice(0, 6).join('、') + (richMissing.length > 6 ? ' 等' : '')),
+              h('strong', null, `Google 富结果字段预检：${rich.satisfied}/${rich.total} 段通过`),
+              h('span', null, ' · 仅检查工作台支持的字段'),
+              richMissing.length ? h('span', null, ' · 仍缺：' + richMissing.slice(0, 6).join('、') + (richMissing.length > 6 ? ' 等' : '')) : null,
             )
-          : null,
+          : summary.version !== 2 && summary.rich?.total
+            ? h('div', { className: 'seo-wb-schema-note' }, '这份报告使用旧版富结果规则，重新体检可查看当前字段预检。')
+            : null,
         problemPages.length
           ? h(
               'div',
               { className: 'seo-wb-schema-block' },
-              h('div', { className: 'seo-wb-schema-block-head' }, h('span', { className: 'seo-wb-schema-block-title' }, `需要修正的页面（${problemPages.length}）`)),
+              h('div', { className: 'seo-wb-schema-block-head' }, h('span', { className: 'seo-wb-schema-block-title' }, `需要修复的页面（${problemPages.length}）`)),
               problemPages.slice(0, 30).map((page) => {
                 const open = openUrl === page.url;
                 return h(
@@ -1150,20 +1169,23 @@ window.__ModuleLoader__.load({
                     { type: 'button', className: 'seo-wb-schema-pagetoggle', 'aria-expanded': open, onClick: () => setOpenUrl(open ? null : page.url) },
                     h('span', { className: 'seo-wb-schema-pagepath' }, schemaPathOf(page.url)),
                     page.syntaxErrors ? h('span', { className: 'seo-wb-badge seo-wb-badge-bad' }, `语法错误 ${page.syntaxErrors}`) : null,
-                    h('span', { className: 'seo-wb-badge seo-wb-badge-warn' }, `问题 ${page.problemCount || (page.problems || []).length}`),
+                    page.problems.length ? h('span', { className: 'seo-wb-badge seo-wb-badge-bad' }, `字段问题 ${page.problems.length}`) : null,
                     h('span', { className: 'seo-wb-schema-pagetoggle-mark' }, open ? '收起' : '展开'),
                   ),
                   open
                     ? h(
                         'div',
                         { className: 'seo-wb-schema-pagedetail' },
-                        (page.problems || []).map((prob, j) =>
+                        (page.syntaxMessages || []).map((message, i) =>
+                          h('div', { key: 'syntax-' + i, className: 'seo-wb-schema-warn' }, message),
+                        ),
+                        page.problems.map((prob, j) =>
                           h(
                             'div',
                             { key: j, className: 'seo-wb-schema-prob' },
                             h('strong', null, prob.type || '未识别类型'),
                             (prob.missing || []).length ? h('span', { className: 'seo-wb-badge seo-wb-badge-bad' }, '缺必填 ' + prob.missing.join('、')) : null,
-                            (prob.recommended || []).length ? h('span', { className: 'seo-wb-badge seo-wb-badge-warn' }, '建议 ' + prob.recommended.join('、')) : null,
+                            prob.richMissing?.length ? h('span', { className: 'seo-wb-badge seo-wb-badge-bad' }, '富结果预检缺失 ' + prob.richMissing.join('、')) : null,
                             (prob.badValues || []).length
                               ? h('div', { className: 'seo-wb-schema-miss' }, prob.badValues.map((w) => h('span', { key: w, className: 'seo-wb-badge seo-wb-badge-warn' }, w)))
                               : null,
@@ -1175,6 +1197,23 @@ window.__ModuleLoader__.load({
                 );
               }),
               problemPages.length > 30 ? h('div', { className: 'seo-wb-empty' }, `还有 ${problemPages.length - 30} 个页面未列出`) : null,
+            )
+          : null,
+        recommendations.size
+          ? h(
+              'div',
+              { className: 'seo-wb-schema-block' },
+              h('div', { className: 'seo-wb-schema-block-head' },
+                h('span', { className: 'seo-wb-schema-block-title' }, `可选建议（${recommendations.size}）`),
+              ),
+              [...recommendations].map(([label, urls]) =>
+                h('details', { key: label, className: 'seo-wb-schema-details' },
+                  h('summary', null, `可补充 ${label} · ${urls.size} 个页面`),
+                  h('div', { className: 'seo-wb-schema-pagelist' },
+                    [...urls].map((url) => h('a', { key: url, href: url, target: '_blank', rel: 'noreferrer', className: 'seo-wb-schema-pagelist-item' }, schemaPathOf(url))),
+                  ),
+                ),
+              ),
             )
           : null,
         missingPages.length
@@ -1201,7 +1240,7 @@ window.__ModuleLoader__.load({
                     h('span', { className: 'seo-wb-schema-pagepath' }, schemaPathOf(p.url)),
                     p.schema.hasJsonLd
                       ? h('span', { className: 'seo-wb-badge seo-wb-badge-ok' }, (p.schema.types || []).join(' / ') || '有 JSON-LD')
-                      : h('span', { className: 'seo-wb-badge seo-wb-badge-warn' }, '无 JSON-LD'),
+                      : h('span', { className: 'seo-wb-schema-note' }, '未检测到 JSON-LD'),
                   ),
                 ),
               ),
@@ -1320,7 +1359,7 @@ window.__ModuleLoader__.load({
                   ? h(
                       'div',
                       { className: 'seo-wb-schema-rich' + (blk.rich.satisfied ? '' : ' is-bad') },
-                      h('strong', null, blk.rich.satisfied ? '富结果条件：已满足' : '富结果条件：不满足'),
+                      h('strong', null, blk.rich.satisfied ? '富结果字段预检：通过' : '富结果字段预检：有缺项'),
                       blk.rich.satisfied ? null : h('span', null, ' 缺 ' + blk.rich.missing.join('、')),
                       blk.rich.hints && blk.rich.hints.length ? h('div', { className: 'seo-wb-schema-rich-hint' }, blk.rich.hints.join('；')) : null,
                     )
