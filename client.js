@@ -1077,7 +1077,133 @@ window.__ModuleLoader__.load({
       );
     }
 
-    function SchemaPanel({ schema, onRun, modelReady, modelSel }) {
+    /** Path + query for display; keeps long URLs readable inside rows. */
+    function schemaPathOf(u) {
+      try {
+        const x = new URL(u);
+        return x.pathname + (x.search || '');
+      } catch {
+        return String(u || '');
+      }
+    }
+
+    // Site mode: the crawl already validated JSON-LD on every crawled page, so
+    // this renders the whole-site picture instead of one URL's detail.
+    function SiteSchemaView({ summary, pages }) {
+      const [openUrl, setOpenUrl] = useState(null);
+      if (!summary) {
+        return h('div', { className: 'seo-wb-schema' }, h('div', { className: 'seo-wb-empty' }, '本次体检没有采集到结构化数据信息。点「重新体检」重跑一次，就能看到全站汇总。'));
+      }
+      const pagesTotal = summary.pages || 0;
+      const pct = pagesTotal ? Math.round((summary.coverage || 0) * 100) + '%' : '—';
+      const richMissing = (summary.rich && summary.rich.missing) || [];
+      const richOk = summary.rich && summary.rich.total > 0 && richMissing.length === 0;
+      const problemPages = summary.problemPages || [];
+      const missingPages = summary.missingPages || [];
+      const rows = (pages || []).filter((p) => p && p.schema);
+      return h(
+        'div',
+        { className: 'seo-wb-schema' },
+        h(
+          'div',
+          { className: 'seo-wb-schema-head' },
+          h(
+            'div',
+            { className: 'seo-wb-schema-summary' },
+            h('strong', null, `JSON-LD 覆盖：${summary.withJsonLd}/${pagesTotal} 页（${pct}）`),
+            h('span', { className: 'seo-wb-schema-note' }, summary.withoutJsonLd ? `另有 ${summary.withoutJsonLd} 页没有 JSON-LD` : '所有已抓取页面都带 JSON-LD'),
+          ),
+          h('span', { className: 'seo-wb-chip seo-wb-chip-schema' }, '随站点体检采集'),
+        ),
+        summary.types && summary.types.length
+          ? h('div', { className: 'seo-wb-schema-types' }, summary.types.map((t) => h('span', { key: t.type, className: 'seo-wb-chip seo-wb-chip-schema' }, `${t.type} ×${t.count}`)))
+          : null,
+        summary.rich && summary.rich.total
+          ? h(
+              'div',
+              { className: 'seo-wb-schema-rich' + (richOk ? '' : ' is-bad') },
+              h('strong', null, `富结果条件：${summary.rich.satisfied}/${summary.rich.total} 个 block 满足`),
+              richOk ? null : h('span', null, ' · 仍缺：' + richMissing.slice(0, 6).join('、') + (richMissing.length > 6 ? ' 等' : '')),
+            )
+          : null,
+        problemPages.length
+          ? h(
+              'div',
+              { className: 'seo-wb-schema-block' },
+              h('div', { className: 'seo-wb-schema-block-head' }, h('span', { className: 'seo-wb-schema-block-title' }, `需要修正的页面（${problemPages.length}）`)),
+              problemPages.slice(0, 30).map((page) => {
+                const open = openUrl === page.url;
+                return h(
+                  'div',
+                  { key: page.url, className: 'seo-wb-schema-pagerow' },
+                  h(
+                    'button',
+                    { type: 'button', className: 'seo-wb-schema-pagetoggle', 'aria-expanded': open, onClick: () => setOpenUrl(open ? null : page.url) },
+                    h('span', { className: 'seo-wb-schema-pagepath' }, schemaPathOf(page.url)),
+                    page.syntaxErrors ? h('span', { className: 'seo-wb-badge seo-wb-badge-bad' }, `语法错误 ${page.syntaxErrors}`) : null,
+                    h('span', { className: 'seo-wb-badge seo-wb-badge-warn' }, `问题 ${page.problemCount || (page.problems || []).length}`),
+                    h('span', { className: 'seo-wb-schema-pagetoggle-mark' }, open ? '收起' : '展开'),
+                  ),
+                  open
+                    ? h(
+                        'div',
+                        { className: 'seo-wb-schema-pagedetail' },
+                        (page.problems || []).map((prob, j) =>
+                          h(
+                            'div',
+                            { key: j, className: 'seo-wb-schema-prob' },
+                            h('strong', null, prob.type || '未识别类型'),
+                            (prob.missing || []).length ? h('span', { className: 'seo-wb-badge seo-wb-badge-bad' }, '缺必填 ' + prob.missing.join('、')) : null,
+                            (prob.recommended || []).length ? h('span', { className: 'seo-wb-badge seo-wb-badge-warn' }, '建议 ' + prob.recommended.join('、')) : null,
+                            (prob.badValues || []).length
+                              ? h('div', { className: 'seo-wb-schema-miss' }, prob.badValues.map((w) => h('span', { key: w, className: 'seo-wb-badge seo-wb-badge-warn' }, w)))
+                              : null,
+                          ),
+                        ),
+                        h('a', { className: 'seo-wb-schema-pagelink', href: page.url, target: '_blank', rel: 'noreferrer' }, '打开页面'),
+                      )
+                    : null,
+                );
+              }),
+              problemPages.length > 30 ? h('div', { className: 'seo-wb-empty' }, `还有 ${problemPages.length - 30} 个页面未列出`) : null,
+            )
+          : null,
+        missingPages.length
+          ? h(
+              'details',
+              { className: 'seo-wb-schema-details' },
+              h('summary', null, `未检测到 JSON-LD 的页面（${summary.withoutJsonLd}）`),
+              h('div', { className: 'seo-wb-schema-pagelist' }, missingPages.slice(0, 60).map((u) => h('div', { key: u, className: 'seo-wb-schema-pagelist-item' }, schemaPathOf(u)))),
+              summary.withoutJsonLd > 60 ? h('div', { className: 'seo-wb-empty' }, `还有 ${summary.withoutJsonLd - 60} 页`) : null,
+            )
+          : null,
+        rows.length
+          ? h(
+              'details',
+              { className: 'seo-wb-schema-details' },
+              h('summary', null, `全部已抓取页面（${rows.length}）`),
+              h(
+                'div',
+                { className: 'seo-wb-schema-pagelist' },
+                rows.slice(0, 100).map((p) =>
+                  h(
+                    'div',
+                    { key: p.url, className: 'seo-wb-schema-pagelist-item' },
+                    h('span', { className: 'seo-wb-schema-pagepath' }, schemaPathOf(p.url)),
+                    p.schema.hasJsonLd
+                      ? h('span', { className: 'seo-wb-badge seo-wb-badge-ok' }, (p.schema.types || []).join(' / ') || '有 JSON-LD')
+                      : h('span', { className: 'seo-wb-badge seo-wb-badge-warn' }, '无 JSON-LD'),
+                  ),
+                ),
+              ),
+              rows.length > 100 ? h('div', { className: 'seo-wb-empty' }, `只列出前 100 个页面，共 ${rows.length} 页`) : null,
+            )
+          : null,
+        h('div', { className: 'seo-wb-schema-note-last' }, '数据来自本次站点体检的抓取结果，重新体检后更新。'),
+      );
+    }
+
+    function SchemaPanel({ schema, onRun, modelReady, modelSel, report }) {
       const data = schema && schema.data;
       const loading = schema && schema.loading;
       const error = schema && schema.error;
@@ -1111,8 +1237,15 @@ window.__ModuleLoader__.load({
           });
       }
       useEffect(() => {
+        if (report && report.mode === 'site') return;
         if (!loading && !error && !data && typeof onRun === 'function') onRun();
       }, [loading, error, data]);
+
+      // Site mode never fetches a single URL: the crawl already validated every
+      // page, so the panel aggregates instead of re-checking the start page.
+      if (report && report.mode === 'site') {
+        return h(SiteSchemaView, { summary: report.schemaSummary || null, pages: report.pages || [] });
+      }
       if (loading) {
         return h('div', { className: 'seo-wb-schema' }, h(Spinner, { label: '检测结构化数据…' }));
       }
@@ -1165,12 +1298,24 @@ window.__ModuleLoader__.load({
                             ? h('span', { className: 'seo-wb-badge seo-wb-badge-bad' }, `缺必需属性 ${nd.missing.length}`)
                             : h('span', { className: 'seo-wb-badge seo-wb-badge-ok' }, '必需属性齐全'),
                           nd.warnings && nd.warnings.length ? h('span', { className: 'seo-wb-badge seo-wb-badge-warn' }, `建议 ${nd.warnings.length}`) : null,
+                          nd.valueWarnings && nd.valueWarnings.length ? h('span', { className: 'seo-wb-badge seo-wb-badge-bad' }, `值格式 ${nd.valueWarnings.length}`) : null,
                         ),
                         nd.present && nd.present.length ? h('div', { className: 'seo-wb-schema-props' }, nd.present.join('、')) : null,
                         nd.missing && nd.missing.length ? h('div', { className: 'seo-wb-schema-miss' }, nd.missing.map((m) => h('span', { key: m, className: 'seo-wb-badge seo-wb-badge-bad' }, m))) : null,
+                        nd.valueWarnings && nd.valueWarnings.length
+                          ? h('div', { className: 'seo-wb-schema-miss' }, nd.valueWarnings.map((w) => h('span', { key: w, className: 'seo-wb-badge seo-wb-badge-warn' }, w)))
+                          : null,
                       ),
                     ),
-                blk.rich && blk.rich.eligible ? h('div', { className: 'seo-wb-schema-rich' }, 'Rich Results 提示：', blk.rich.hints.join('；')) : null,
+                blk.rich && blk.rich.applicable
+                  ? h(
+                      'div',
+                      { className: 'seo-wb-schema-rich' + (blk.rich.satisfied ? '' : ' is-bad') },
+                      h('strong', null, blk.rich.satisfied ? '富结果条件：已满足' : '富结果条件：不满足'),
+                      blk.rich.satisfied ? null : h('span', null, ' 缺 ' + blk.rich.missing.join('、')),
+                      blk.rich.hints && blk.rich.hints.length ? h('div', { className: 'seo-wb-schema-rich-hint' }, blk.rich.hints.join('；')) : null,
+                    )
+                  : null,
                 blk.warnings && blk.warnings.length ? h('div', { className: 'seo-wb-schema-warn' }, blk.warnings.join('；')) : null,
                 h(
                   'div',
@@ -4151,7 +4296,7 @@ window.__ModuleLoader__.load({
                 : tab === 'details'
                   ? h(DetailsSection, { groups: report.groups, openGroup, setOpenGroup })
                   : tab === 'schema'
-                    ? h(SchemaPanel, { schema, onRun: runSchema, modelReady: !!modelSel, modelSel })
+                    ? h(SchemaPanel, { schema, onRun: runSchema, modelReady: !!modelSel, modelSel, report })
                     : tab === 'overview'
                       ? (isSiteReport ? h(SiteOverviewSection, { report }) : h(OverviewSection, { report }))
                       : tab === 'diff'
@@ -4679,6 +4824,23 @@ window.__ModuleLoader__.load({
 .seo-wb-schema-miss { display: inline-flex; gap: 6px; flex-wrap: wrap; }
 .seo-wb-schema-rich { font-size: 12.5px; color: var(--dsw-alias-brand-primary); background: color-mix(in srgb, var(--dsw-alias-brand-primary) 8%, transparent); border-radius: 6px; padding: 5px 8px; }
 .seo-wb-schema-warn { font-size: 12.5px; color: var(--dsw-alias-warning, #c98a1b); }
+.seo-wb-schema-note { font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.seo-wb-schema-note-last { font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.seo-wb-schema-rich.is-bad { color: var(--dsw-alias-warning, #c98a1b); background: color-mix(in srgb, var(--dsw-alias-warning, #c98a1b) 10%, transparent); }
+.seo-wb-schema-rich-hint { margin-top: 3px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.seo-wb-schema-details { border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; padding: 8px 12px; background: var(--dsw-alias-bg-layer-1); }
+.seo-wb-schema-details > summary { cursor: pointer; font-size: 13px; font-weight: 600; }
+.seo-wb-schema-pagelist { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; max-height: 320px; overflow: auto; }
+.seo-wb-schema-pagelist-item { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
+.seo-wb-schema-pagepath { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; color: var(--dsw-alias-label-primary); word-break: break-all; }
+.seo-wb-schema-pagerow { display: flex; flex-direction: column; gap: 4px; padding: 4px 0; border-top: 1px dashed var(--dsw-alias-border-l1); }
+.seo-wb-schema-pagetoggle { display: flex; align-items: center; gap: 8px; width: 100%; padding: 4px 0; background: none; border: 0; cursor: pointer; text-align: left; color: inherit; font: inherit; }
+.seo-wb-schema-pagetoggle:hover .seo-wb-schema-pagepath { color: var(--dsw-alias-brand-primary); }
+.seo-wb-schema-pagetoggle-mark { margin-left: auto; font-size: 12px; color: var(--dsw-alias-label-secondary); flex: 0 0 auto; }
+.seo-wb-schema-pagedetail { display: flex; flex-direction: column; gap: 6px; padding: 4px 0 6px 2px; }
+.seo-wb-schema-prob { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12.5px; }
+.seo-wb-schema-pagelink { align-self: flex-start; font-size: 12px; color: var(--dsw-alias-brand-primary); text-decoration: none; }
+.seo-wb-schema-pagelink:hover { text-decoration: underline; }
 .seo-wb-badge { display: inline-block; font-size: 11px; line-height: 1; padding: 3px 7px; border-radius: 999px; }
 .seo-wb-badge-ok { color: #2e9e5b; background: color-mix(in srgb, #2e9e5b 14%, transparent); }
 .seo-wb-badge-warn { color: #c98a1b; background: color-mix(in srgb, #c98a1b 14%, transparent); }

@@ -18,6 +18,7 @@ import { runBingSearch } from '../lib/bing.js';
 import { buildAuthUrl, listSitemaps, inspectUrls } from '../lib/gsc.js';
 import { analyzeKeywords, joinSearchData } from '../lib/keywords.js';
 import { validateHreflangs } from '../lib/hreflang.js';
+import { validateSchema } from '../lib/schema.js';
 
 const PAGE = `<!doctype html>
 <html>
@@ -446,6 +447,36 @@ try {
   const kwHit = kwJoined.keywords.find((k) => k.search && k.search.impressions === 100);
   assert(kwHit, `搜索数据应合并进某个关键词（点击 5/展示 100），实际 ${JSON.stringify(kwJoined.keywords.map((k) => ({ k: k.keyword, s: k.search })))}`);
   assert(kwJoined.unmatchedQueries.some((q) => q.query === 'xyzqwe123'), '应列出内容缺口查询');
+
+  // Structured data: rich-result gate, value formats, and site-wide rollup.
+  const ldPage = (obj) =>
+    '<html><head><script type="application/ld+json">' + JSON.stringify(obj) + '</script></head><body></body></html>';
+  const bareProduct = validateSchema(ldPage({ '@context': 'https://schema.org', '@type': 'Product', name: 'P' }));
+  assert(bareProduct.blocks[0].rich.applicable === true && bareProduct.blocks[0].rich.satisfied === false, 'Product 缺 price/currency 不应满足富结果');
+  assert(bareProduct.blocks[0].rich.missing.includes('offers.price'), 'Product 应提示缺 offers.price');
+
+  const pricedProduct = validateSchema(
+    ldPage({
+      '@context': 'https://schema.org',
+      '@type': 'Product',
+      name: 'P',
+      offers: { price: '$9', priceCurrency: 'USD' },
+      datePublished: '2026/12/10',
+    }),
+  );
+  assert(pricedProduct.blocks[0].rich.satisfied === true, '有 price/currency 的 Product 应满足富结果');
+  const productWarnings = pricedProduct.blocks[0].nodes[0].valueWarnings || [];
+  assert(productWarnings.some((w) => w.includes('数字')), '非数字 price 应触发格式警告');
+  assert(productWarnings.some((w) => w.includes('ISO 8601')), '非 ISO 日期应触发格式警告');
+
+  const crawler = await crawlSite(`${base}/good`, { maxPages: 10, maxDepth: 2, concurrency: 2, fetchTimeoutMs: 5000 });
+  const homeRecord = crawler.pages.find((p) => new URL(p.url).pathname === '/good');
+  assert(homeRecord && homeRecord.schema, '站点体检每页都应带 schema 摘要');
+  assert(crawler.pages.some((p) => p.schema && p.schema.hasJsonLd), '抓取结果里应有页面检测到 JSON-LD');
+  const siteSchema = buildSiteReport(crawler).schemaSummary;
+  assert(siteSchema.pages >= 1 && siteSchema.withJsonLd >= 1, `schemaSummary 应统计抓取页，实际 ${JSON.stringify(siteSchema)}`);
+  const schemaPages = siteSchema.pages;
+  assert(siteSchema.withoutJsonLd === schemaPages - siteSchema.withJsonLd, '有/无 JSON-LD 页数与总数不一致');
 
   console.log('PASS smoke test');
   console.log(
