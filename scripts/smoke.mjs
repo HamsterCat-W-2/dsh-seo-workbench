@@ -10,7 +10,7 @@
 
 import http from 'node:http';
 import { runAudit } from '../lib/engine.js';
-import { hasMixedContent, parseRobots } from '../lib/parse.js';
+import { extractAnchors, hasMixedContent, parseRobots } from '../lib/parse.js';
 import { crawlSite, robotsAllowsPath } from '../lib/crawl.js';
 import { buildSiteReport } from '../lib/site.js';
 import { runCrux } from '../lib/crux.js';
@@ -140,6 +140,7 @@ const SITE_HOME = `<!doctype html>
   <a href="/dup-b">重复页 B</a>
   <a href="/thin">薄内容页</a>
   <a href="/dead-404">死链</a>
+  <script>const workflowCard = '<a href="'+L(t.link)+'">Workflow</a>';</script>
   <a href="/detail/1">详情页（用于路径过滤测试）</a>
   <a href="/detail/2">详情页二（用于路径配额测试）</a>
   <a href="/admin">管理后台</a>
@@ -315,6 +316,20 @@ try {
   assert(site.groups.length === 4, `site 报告应有 4 个分组，实际 ${site.groups.length}`);
   const deadLinkIssue = site.issues.find((i) => i.id === 'dead-links');
   assert(deadLinkIssue && deadLinkIssue.pages.length >= 1, '站点体检 dead-links 问题应携带 >= 1 个页面');
+  assert(deadLinkIssue.pages.some((p) => p.url.endsWith('/dead-404')), '应继续报告真实的 HTML 死链');
+  assert(!crawl.pages.some((p) => p.url.includes('L(t.link)')) &&
+    !deadLinkIssue.pages.some((p) => p.url.includes('L(t.link)')), '脚本里的模板字符串不能进入抓取或死链报告');
+
+  // Source text that resembles a tag must not hide or create crawlable links.
+  const anchors = extractAnchors(`
+    <!-- <a href="/comment">Comment</a> -->
+    <template><template><a href="/nested">Nested</a></template><a href="/template">Template</a></template>
+    <textarea><a href="/text">Text</a></textarea>
+    <div data-preview='<a href="/attribute">Preview</a>'></div>
+    <A title="a > b" href="/visible" rel="NOFOLLOW">Link</A>
+  `);
+  assert(anchors.length === 1 && anchors[0].href === '/visible' && anchors[0].rel === 'nofollow',
+    '注释、惰性模板和属性中的字符串应跳过，合法链接应保留');
 
   const siteIssueIds = site.issues.map((i) => i.id);
   for (const expected of ['duplicate-title', 'duplicate-description', 'thin-content', 'orphan-pages', 'dead-links']) {
